@@ -1,0 +1,53 @@
+[package]
+name = "x10-ikvm-fix"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+license = "MIT"
+repository = "https://github.com/1e0ng/x10-ikvm-fix"
+readme = "README.md"
+publish = false
+description = "Fixes the iKVM/HTML5 console of Supermicro X10 BMCs running ATEN's firmware 3.90: keys sent by their place on the keyboard, so any keyboard layout types right, and the picture laid out from the window's left edge at the scale chosen. Patches your own copy of Supermicro's image; tries the result in front of the real BMC; flashes it."
+
+[dependencies]
+anyhow = "1"
+# zlib's CRC-32, which the image's index, its cramfs superblocks, the uImage header and Supermicro's zip all use.
+crc32fast = "1"
+# cramfs compresses each 4 KiB page with zlib, the kernel is gzip'd, and Supermicro's zip deflates.
+flate2 = "1"
+# The SHA-256 of Supermicro's zip and image, of each file the patch changes, and of a pinned certificate.
+sha2 = "0.10"
+clap = { version = "4", features = ["derive"] }
+# The preview's proxy and the flash: sockets, deadlines, and the console's WebSocket copied both ways.
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "macros"] }
+# The proxy's own HTTP/1.1 server, which passes the console's WebSocket through as an upgrade.
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+# The BMC's web interface and its Redfish service, over the TLS configuration of tls.rs.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+# The BMC's address, `--bmc https://HOST[:PORT]`, read as reqwest reads it.
+url = "2"
+# TLS to the BMC, which speaks TLS 1.2 alone: the system's trust, or one certificate pinned by its SHA-256.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# The system's randomness, for a multipart form's boundary.
+ring = "0.17"
+serde_json = "1"
+# The BMC's password, asked at the terminal without echo when BMC_PASSWORD isn't set.
+rpassword = "7"
+
+[features]
+# x10_ikvm_fix::testing, for the tests: images laid out as 3.90's, small enough to build in a test, a zip holding one,
+# and a firmware to patch them.
+testing = []
+
+[dev-dependencies]
+x10-ikvm-fix = { path = ".", features = ["testing"] }
+# The stand-in BMC the preview's proxy is tested against.
+axum = "0.8"
+base64 = "0.22"
+tempfile = "3"
+# A self-signed certificate for the TLS tests' own server, as a BMC's is.
+rcgen = "0.13"

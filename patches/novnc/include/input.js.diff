@@ -1,0 +1,108 @@
+--- a/novnc/include/input.js
++++ b/novnc/include/input.js
+@@ -23,5 +23,13 @@
+ 
++        // Keys by position (x10-ikvm-fix; keyboard.js, usKeysymByCode): the keysym of each key held, by its
++        // code, and whether the last keydown went that way, so its keypress is swallowed
++        this._positionalDown = {};
++        this._positionalPress = false;
++
+         Util.set_defaults(this, defaults, {
+             'target': document,
+-            'focused': true
++            'focused': true,
++            // On unless the setting kbd_positional is 'off': localStorage.setItem('kbd_positional', 'off'),
++            // then a reload, brings back the old way, by the character typed
++            'positional': WebUtil.readSetting('kbd_positional', 'on') !== 'off'
+         });
+@@ -57,2 +65,36 @@
+ 
++        // Sends the key at code, keysym, down or up, and keeps track of it while it is held
++        _sendPositional: function (code, keysym, down) {
++            if (down) {
++                this._positionalDown[code] = keysym;
++            } else {
++                delete this._positionalDown[code];
++            }
++            if (this._onKeyPress) {
++                Util.Debug("onKeyPress " + (down ? "down" : "up") + ", by position " + code +
++                           ", keysym: " + keysym);
++                this._onKeyPress(keysym, down);
++            }
++        },
++
++        // A key the table knows, sent by where it is, its event stopped: true if it was
++        _handlePositional: function (e, down) {
++            if (!this._positional) { return false; }
++            var keysym = kbdUtil.usKeysymForCode(e.code);
++            if (keysym === null) { return false; }
++
++            var code = e.code;
++            var command = code === 'MetaLeft' || code === 'MetaRight' || code === 'OSLeft' || code === 'OSRight';
++            if (kbdUtil.isMac() && (code === 'CapsLock' || (down && e.metaKey && !command))) {
++                // macOS sends CapsLock's keydown as it turns on and its keyup as it turns off, and no keyup
++                // for a key pressed while Command is down: each is pressed and let go at once
++                this._sendPositional(code, keysym, true);
++                this._sendPositional(code, keysym, false);
++            } else {
++                this._sendPositional(code, keysym, down);
++            }
++            Util.stopEvent(e);
++            return true;
++        },
++
+         _handleKeyDown: function (e) {
+@@ -60,2 +102,8 @@
+ 
++            if (this._handlePositional(e, true)) {
++                this._positionalPress = true;
++                return false;
++            }
++            this._positionalPress = false;
++
+             if (this._handler.keydown(e)) {
+@@ -74,2 +122,8 @@
+ 
++            // A key sent by where it is has no character to send: its keypress, if one comes, is swallowed
++            if (this._positional && (this._positionalPress || kbdUtil.usKeysymForCode(e.code) !== null)) {
++                Util.stopEvent(e);
++                return false;
++            }
++
+             if (this._handler.keypress(e)) {
+@@ -86,4 +140,11 @@
+         _handleKeyUp: function (e) {
+-            if (!this._focused) { return true; }
++            // A key sent down by where it is goes up even if the console lost the keyboard meanwhile
++            var held = this._positional && typeof e.code === 'string' &&
++                       Object.prototype.hasOwnProperty.call(this._positionalDown, e.code);
++            if (!this._focused && !held) { return true; }
+ 
++            if (this._handlePositional(e, false)) {
++                return false;
++            }
++
+             if (this._handler.keyup(e)) {
+@@ -101,2 +162,12 @@
+             Util.Debug(">> Keyboard.allKeysUp");
++            // Every key held that went by where it is, let go
++            var held = [];
++            for (var code in this._positionalDown) {
++                if (Object.prototype.hasOwnProperty.call(this._positionalDown, code)) {
++                    held.push(code);
++                }
++            }
++            for (var i = 0; i < held.length; i++) {
++                this._sendPositional(held[i], this._positionalDown[held[i]], false);
++            }
+             this._handler.releaseAll();
+@@ -137,2 +208,5 @@
+         sync: function (e) {
++            // Keys sent by where they are send Shift, Control, Alt and the Windows key as keys themselves: a
++            // mouse event's modifiers have nothing to put right, and would send them twice
++            if (this._positional) { return; }
+             this._handler.syncModifiers(e);
+@@ -144,2 +218,3 @@
+         ['focused',    'rw', 'bool'], // Capture and send key events
++        ['positional', 'rw', 'bool'], // Send keys by where they are (KeyboardEvent.code), not by character
+ 

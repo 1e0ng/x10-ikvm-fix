@@ -1,0 +1,5 @@
+/target
+# Supermicro's firmware and the images built from it are theirs and yours: never in this repository.
+*.zip
+*.bin
+/out

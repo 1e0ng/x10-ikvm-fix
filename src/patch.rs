@@ -1,0 +1,394 @@
+//! The patch for 3.90, and the patched image built from your own copy of Supermicro's: each file the patch changes
+//! taken from the image, proven 3.90's own by its SHA-256, changed by its diff in patches/, and the result proven the
+//! one the diff was made to give, by its SHA-256 too, so no other firmware is ever patched and no other result ever
+//! written; the key table checked against the image's own keymap; the image rebuilt, read back and compared with the
+//! original byte range by byte range, every byte outside the web filesystem's partition and the index's entry for it
+//! proven unchanged.
+//!
+//! The vendor's files are never in this repository: the diffs carry our lines, and around them only the lines of
+//! context that say where they go.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+
+use crate::diff::Diff;
+use crate::image::{self, Footer, Image, WEBFS};
+use crate::{keys, said, sha256};
+
+/// A file of the web filesystem the patch changes.
+#[derive(Debug, Clone, Copy)]
+pub struct Patch {
+    /// Its path in the web filesystem, mounted at /web on the BMC.
+    pub path: &'static str,
+    /// The SHA-256 of the firmware's own file, the one the diff was made against.
+    pub original: &'static str,
+    /// The change, a unified diff (patches/).
+    pub diff: &'static str,
+    /// The SHA-256 of the file once changed.
+    pub patched: &'static str,
+    /// What it changes, in a line.
+    pub what: &'static str,
+}
+
+impl Patch {
+    /// The diff, parsed: an error if it isn't one, or is of another path.
+    pub fn parsed(&self) -> Result<Diff> {
+        let diff = Diff::parse(self.diff).with_context(|| format!("the patch's diff of {}", self.path))?;
+        ensure!(format!("/{}", diff.path) == self.path, "the patch for {} carries a diff of {}", self.path, diff.path);
+        Ok(diff)
+    }
+
+    /// `file`, the firmware's own, changed by the diff: an error unless its SHA-256 is [`Patch::original`], and the
+    /// result's [`Patch::patched`].
+    pub fn apply(&self, file: &[u8]) -> Result<Vec<u8>> {
+        let sha = sha256(file);
+        ensure!(sha == self.original, "{} has the SHA-256 {sha}, not 3.90's {}", self.path, self.original);
+        let text = std::str::from_utf8(file).with_context(|| format!("{} isn't text", self.path))?;
+        let patched = self.parsed()?.apply(text)?.into_bytes();
+        let sha = sha256(&patched);
+        ensure!(sha == self.patched, "{} patched has the SHA-256 {sha}, not the patch's {}", self.path, self.patched);
+        Ok(patched)
+    }
+}
+
+/// A firmware this crate patches: where it comes from, how to know it, and its patch.
+#[derive(Debug, Clone, Copy)]
+pub struct Firmware {
+    pub name: &'static str,
+    /// Supermicro's zip, where they publish it, and its SHA-256.
+    pub zip_url: &'static str,
+    pub zip_sha256: &'static str,
+    /// The image in the zip, and its SHA-256.
+    pub bin_name: &'static str,
+    pub bin_sha256: &'static str,
+    /// The patched image's name, and its report's, as `build` writes them.
+    pub out_name: &'static str,
+    pub report_name: &'static str,
+    /// The web filesystem's keyboard script, whose table the patch adds, and the script with the BMC's keymap.
+    pub keyboard: &'static str,
+    pub keymap: &'static str,
+    pub patches: &'static [Patch],
+}
+
+/// What a build's report begins with, after the firmware's name: `ATEN's ... (REDFISH_X10_390_20200717), patched by
+/// x10-ikvm-fix`.
+pub const BUILT_BY: &str = ", patched by x10-ikvm-fix";
+
+/// ATEN's 3.90 for Supermicro's X10 boards, as Supermicro published it on 17 Jul 2020.
+pub const X10_390: Firmware = Firmware {
+    name: "ATEN's BMC firmware 3.90 for Supermicro's X10 boards (REDFISH_X10_390_20200717)",
+    zip_url: "https://www.supermicro.com/Bios/softfiles/12115/REDFISH_X10_390_20200717_unsigned.zip",
+    zip_sha256: "a825b7f54fceb272e3b708d3d9670d75dc7b378090780030339030c9349d48a7",
+    bin_name: "REDFISH_X10_390_20200717_unsigned.bin",
+    bin_sha256: "d7be0f7abeb66335f9f0087b032c1b21714094a462d564c5a806de154db20f2d",
+    out_name: "REDFISH_X10_390_20200717_ikvm-fix.bin",
+    report_name: "REDFISH_X10_390_20200717_ikvm-fix.txt",
+    keyboard: "/novnc/include/keyboard.js",
+    keymap: "/novnc/include/ast2100.js",
+    patches: &[
+        Patch {
+            path: "/novnc/include/keyboard.js",
+            original: "7fd3730c27be4edba0d4b314a9b334eb2acebfa2c1fd5ac6a6a745f0fbc94e52",
+            diff: include_str!("../patches/novnc/include/keyboard.js.diff"),
+            patched: "2d08270feafe062934155b52ce2d65ed4ef2cea1d2849d447a832b0766851dd3",
+            what: "the table from each key's place on the keyboard (KeyboardEvent.code) to the keysym of the US key there, unshifted: usKeysymForCode",
+        },
+        Patch {
+            path: "/novnc/include/input.js",
+            original: "5ce1af2c757096d9d338708309244a7f7c2d77b1e862249c2de2d3a7561d283b",
+            diff: include_str!("../patches/novnc/include/input.js.diff"),
+            patched: "e259affd66b1acbcadbfa79b5dbcbc0eba25297c3a5c3b86a23f35c06b2ed221",
+            what: "keys the table knows sent by where they are, on keydown and keyup, their keypress swallowed, let go on blur, no modifiers synced from the mouse; the setting kbd_positional 'off' brings back the old way",
+        },
+        Patch {
+            path: "/novnc/include/display.js",
+            original: "cbcd5ed28a7b059ccc78fa68bcc40f5d19601a4eebe440672a336c2f9fadb1e0",
+            diff: include_str!("../patches/novnc/include/display.js.diff"),
+            patched: "3abf7a85f8d7736ac91ab8d5f972339e55fecbdee1a46bec84053ebaafd77ea3",
+            what: "the picture kept at the scale chosen when the server's resolution changes, not reset to 100 %",
+        },
+        Patch {
+            path: "/page/man_ikvm_html5_bootstrap.www",
+            original: "c201b9fffd4f5dc5c17ebae372b4a3b642a9579f2d0171e3dd1e4c569d3e7179",
+            diff: include_str!("../patches/page/man_ikvm_html5_bootstrap.www.diff"),
+            patched: "773e89f300f200421b673e071f0240095b5604918f1b25eecefce7c157eadd47",
+            what: "the iKVM/HTML5 page without Bootstrap's fixed-width container and jumbotron, so the picture starts at the window's left edge",
+        },
+    ],
+};
+
+/// What a file given was, and the image in it.
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub image: Vec<u8>,
+    /// Whether it is `firmware`'s, its zip's and image's SHA-256 both as published.
+    pub known: bool,
+    pub said: Vec<String>,
+}
+
+/// `bytes`, Supermicro's zip or the image in it, and whether it is `firmware`'s by its SHA-256. A zip's image is its one
+/// entry ending .bin, checked against its CRC-32.
+pub fn load(bytes: &[u8], firmware: &Firmware) -> Result<Loaded> {
+    let mut said = Vec::new();
+    let mut known = true;
+    let image = if bytes.starts_with(b"PK\x03\x04") {
+        let zip_sha256 = sha256(bytes);
+        if zip_sha256 == firmware.zip_sha256 {
+            said.push(format!("ok the zip is {}'s, SHA-256 {zip_sha256}, as published at {}", firmware.name, firmware.zip_url));
+        } else {
+            known = false;
+            said.push(format!("NOT OK the zip's SHA-256 is {zip_sha256}, not {}, that of {}", firmware.zip_sha256, firmware.zip_url));
+        }
+        let entries = crate::zip::entries(bytes)?;
+        let bins: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).filter(|name| name.ends_with(".bin")).collect();
+        let [bin] = bins[..] else {
+            bail!("the zip holds {} images (.bin), not one: {bins:?}", bins.len());
+        };
+        said.push(format!("the image in it: {bin}"));
+        crate::zip::read(bytes, bin)?
+    } else {
+        bytes.to_vec()
+    };
+    let bin_sha256 = sha256(&image);
+    if bin_sha256 == firmware.bin_sha256 {
+        said.push(format!("ok the image is {}, {} bytes, SHA-256 {bin_sha256}", firmware.bin_name, image.len()));
+    } else {
+        known = false;
+        said.push(format!("NOT OK the image's SHA-256 is {bin_sha256}, not {}'s {}: the patch is for that image alone", firmware.bin_name, firmware.bin_sha256));
+    }
+    Ok(Loaded { image, known, said })
+}
+
+/// The patch's own check of `image`: each file it changes is `firmware`'s original, by its SHA-256. Each said; an
+/// error if any isn't.
+pub fn originals(image: &Image, firmware: &Firmware) -> Result<Vec<String>> {
+    let mut said = Vec::new();
+    let mut wrong = Vec::new();
+    for patch in firmware.patches {
+        let sha = sha256(&image.web.read(patch.path)?);
+        if sha == patch.original {
+            said.push(format!("ok {} is 3.90's, SHA-256 {sha}", patch.path));
+        } else {
+            wrong.push(format!("{} has the SHA-256 {sha}, not 3.90's {}", patch.path, patch.original));
+        }
+    }
+    if !wrong.is_empty() {
+        bail!("not the firmware this patch is for: {}", wrong.join("; "));
+    }
+    Ok(said)
+}
+
+/// Each file the patch changes, by its path, as the patch makes it from `image`'s own: an error unless each is
+/// `firmware`'s original and comes out as the patch's ([`Patch::apply`]).
+pub fn patched_files(image: &Image, firmware: &Firmware) -> Result<BTreeMap<String, Vec<u8>>> {
+    firmware.patches.iter().map(|patch| Ok((patch.path.to_string(), patch.apply(&image.web.read(patch.path)?)?))).collect()
+}
+
+/// The key table the patch adds to the keyboard script, read from its diff's added lines, checked against the keymap of
+/// `image`'s own ast2100.js.
+pub fn key_table(image: &Image, firmware: &Firmware) -> Result<String> {
+    let keyboard = firmware
+        .patches
+        .iter()
+        .find(|patch| patch.path == firmware.keyboard)
+        .ok_or_else(|| anyhow!("the patch has no {}", firmware.keyboard))?;
+    let table = keys::table(&keyboard.parsed()?.added())?;
+    let keymap = keys::keymap(&String::from_utf8(image.web.read(firmware.keymap)?).context("the image's keymap script")?)?;
+    keys::check(&table, &keymap)
+}
+
+/// `a` and `b`'s differing bytes, as ranges, those fewer than `gap` bytes apart joined: every byte outside them is the
+/// same in both. Both the same length.
+pub fn differing(a: &[u8], b: &[u8], gap: usize) -> Vec<Range<usize>> {
+    assert_eq!(a.len(), b.len(), "differing compares bytes of the same length");
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    let mut at = 0;
+    while at < a.len() {
+        // Equal pages are skipped whole.
+        let page = (at + 4096).min(a.len());
+        if a[at..page] == b[at..page] {
+            at = page;
+            continue;
+        }
+        if a[at] != b[at] {
+            let start = at;
+            while at < a.len() && a[at] != b[at] {
+                at += 1;
+            }
+            match ranges.last_mut() {
+                Some(last) if start - last.end < gap => last.end = at,
+                _ => ranges.push(start..at),
+            }
+        } else {
+            at += 1;
+        }
+    }
+    ranges
+}
+
+/// How close two differing ranges may be and still be said apart.
+pub const GAP: usize = 64;
+
+/// The patched image, and its report.
+#[derive(Debug, Clone)]
+pub struct Built {
+    pub image: Vec<u8>,
+    /// Every step, the layout, the files changed, each byte range that differs, and the proof that nothing else does.
+    pub report: String,
+    /// The report's last lines, for a terminal.
+    pub summary: String,
+}
+
+/// `original`, `firmware`'s image, patched. In turn: the image read and checked throughout ([`Image::parse`]); a
+/// repack with no change proven the same bytes; each file the patch changes proven the firmware's own, and changed by its
+/// diff into the patch's, by both SHA-256s; the key table checked against the image's keymap; the image rebuilt with the
+/// patched files, read and checked throughout again, each patched file read back as written, each other file's
+/// compressed blocks the original's bytes; and the two compared, every byte outside the web filesystem's partition and
+/// the index's entry for it proven unchanged. An error at any step, and no image.
+pub fn build(original: &[u8], firmware: &Firmware) -> Result<Built> {
+    let mut report = format!("{}{BUILT_BY} {}\n\n", firmware.name, env!("CARGO_PKG_VERSION"));
+    let image = Image::parse(original).context("the original image")?;
+    report.push_str(&format!("The original: {}, {} bytes, SHA-256 {}\n", firmware.bin_name, original.len(), sha256(original)));
+    report.push_str(&format!("from the zip published at {}, SHA-256 {}\n\n", firmware.zip_url, firmware.zip_sha256));
+    report.push_str("Its layout, every image's CRC-32 checked, the partitions as its kernel's own MTD table gives them:\n");
+    for line in image.map() {
+        report.push_str(&format!("  {line}\n"));
+    }
+    report.push_str(&format!(
+        "  the footer: ATENs_FW, version {}.{:02x}, root filesystem {}, web filesystem {}\n\n",
+        image.footer.major,
+        image.footer.minor,
+        Footer::said(&image.footer.rootfs),
+        Footer::said(&image.footer.webfs)
+    ));
+
+    let (same, _) = image.rebuild(&BTreeMap::new())?;
+    if same != original {
+        let first = differing(original, &same, 1);
+        bail!("a repack with no change isn't the same bytes: it differs at {}", first.iter().map(said).collect::<Vec<_>>().join(", "));
+    }
+    report.push_str(&format!("A repack with no change: the same {} bytes, SHA-256 {}.\n\n", same.len(), sha256(&same)));
+
+    for line in originals(&image, firmware)? {
+        report.push_str(&format!("{line}\n"));
+    }
+    report.push_str(&format!("ok {}\n\n", key_table(&image, firmware)?));
+
+    let replacements = patched_files(&image, firmware)?;
+    let (rebuilt, level) = image.rebuild(&replacements)?;
+    let after = Image::parse(&rebuilt).context("the patched image, read back")?;
+    report.push_str(&format!("The files changed in the web filesystem, /web on the BMC, each 4 KiB page compressed alone with zlib at level {level}:\n"));
+    for patch in firmware.patches {
+        let read = after.web.read(patch.path)?;
+        ensure!(read == replacements[patch.path], "{} reads back from the patched image other than written", patch.path);
+        let before = image.web.read(patch.path)?;
+        report.push_str(&format!(
+            "  {}: {} bytes, SHA-256 {} -> {} bytes, SHA-256 {}: {}\n",
+            patch.path,
+            before.len(),
+            patch.original,
+            read.len(),
+            sha256(&read),
+            patch.what
+        ));
+    }
+    let kept = kept_blocks(&image, &after, &replacements)?;
+    report.push_str(&format!(
+        "The web filesystem: {:#x} bytes -> {:#x}, its blocks {} -> {}, its CRC-32 {:08x} -> {:08x}; its other {kept} files' and links' compressed blocks byte for byte 3.90's, read back.\n",
+        image.web.bytes.len(),
+        after.web.bytes.len(),
+        image.web.blocks,
+        after.web.blocks,
+        image.web.crc,
+        after.web.crc
+    ));
+    let (old_entry, new_entry) = (image.index.get(WEBFS)?, after.index.get(WEBFS)?);
+    report.push_str(&format!(
+        "The footer: at {:#x} -> {:#x}, its web filesystem's {} -> {}.\nThe index's entry: \"{}\" -> \"{}\".\n\n",
+        image.footer_at,
+        after.footer_at,
+        Footer::said(&image.footer.webfs),
+        Footer::said(&after.footer.webfs),
+        old_entry.text(),
+        new_entry.text()
+    ));
+
+    let areas = image::rebuilt_areas(&image, &after)?;
+    let ranges = differing(original, &rebuilt, GAP);
+    report.push_str(&format!(
+        "The byte ranges that differ from the original, ends exclusive, those under {GAP} bytes apart joined: every byte outside them is the original's.\n"
+    ));
+    let mut outside = Vec::new();
+    for range in &ranges {
+        let area = match areas.iter().position(|area| area.start <= range.start && range.end <= area.end) {
+            Some(0) => "the web filesystem's partition",
+            Some(_) => "the index, from its entry for out_webfs_img.bin",
+            None => {
+                outside.push(said(range));
+                "OUTSIDE the areas the patch may change"
+            }
+        };
+        report.push_str(&format!("  {} ({} bytes): {area}\n", said(range), range.len()));
+    }
+    ensure!(outside.is_empty(), "the patched image differs outside the web filesystem's partition and its index entry: {}", outside.join(", "));
+
+    report.push_str(&format!(
+        "\nNo byte differs outside {} (the web filesystem's partition, its cramfs and ATEN's footer) and {} (the index from its entry for out_webfs_img.bin): each stretch outside them, the same in both:\n",
+        said(&areas[0]),
+        said(&areas[1])
+    ));
+    for stretch in outside_of(&areas, original.len()) {
+        ensure!(original[stretch.clone()] == rebuilt[stretch.clone()], "the patched image differs in {}", said(&stretch));
+        report.push_str(&format!("  {} ({} bytes): SHA-256 {}\n", said(&stretch), stretch.len(), sha256(&original[stretch.clone()])));
+    }
+    let summary = format!(
+        "ok the patched image: {} bytes, SHA-256 {}; {} byte range(s) differ, all inside {} and {}\n",
+        rebuilt.len(),
+        sha256(&rebuilt),
+        ranges.len(),
+        said(&areas[0]),
+        said(&areas[1])
+    );
+    report.push_str(&format!("\n{summary}"));
+    Ok(Built { image: rebuilt, report, summary })
+}
+
+/// The stretches of `0..length` outside `areas`, in order.
+pub fn outside_of(areas: &[Range<usize>], length: usize) -> Vec<Range<usize>> {
+    let mut sorted = areas.to_vec();
+    sorted.sort_by_key(|area| area.start);
+    let mut stretches = Vec::new();
+    let mut at = 0;
+    for area in sorted {
+        if area.start > at {
+            stretches.push(at..area.start);
+        }
+        at = at.max(area.end);
+    }
+    if at < length {
+        stretches.push(at..length);
+    }
+    stretches
+}
+
+/// How many files and links of `before` kept their compressed blocks, byte for byte, in `after`: every one but those in
+/// `replaced`. An error for one that didn't.
+fn kept_blocks(before: &Image, after: &Image, replaced: &BTreeMap<String, Vec<u8>>) -> Result<usize> {
+    let mut kept = 0;
+    for (number, chunk) in before.web.chunks.iter().enumerate() {
+        let path = &before.web.nodes[chunk.nodes[0]].path;
+        if replaced.contains_key(path) {
+            continue;
+        }
+        let index = after.web.find(path)?;
+        let moved = after.web.chunk_of(index).ok_or_else(|| anyhow!("{path} lost its data"))?;
+        let moved = &after.web.chunks[moved];
+        let blocks: Vec<&[u8]> = chunk.blocks().into_iter().map(|block| &before.web.bytes[block]).collect();
+        let now: Vec<&[u8]> = moved.blocks().into_iter().map(|block| &after.web.bytes[block]).collect();
+        ensure!(blocks == now, "{path}'s compressed blocks changed (chunk {number})");
+        kept += chunk.nodes.len();
+    }
+    Ok(kept)
+}
