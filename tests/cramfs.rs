@@ -43,7 +43,18 @@ fn every_file_reads_back_as_written_and_files_the_same_share_one_copy() {
     assert_eq!(fs.chunk_of(one), fs.chunk_of(two), "one copy for two files the same");
     assert_eq!(fs.chunk_of(fs.find("/js/empty.js").unwrap()), None, "an empty file has no data");
     let paths: Vec<&str> = fs.files().iter().map(|node| node.path.as_str()).collect();
-    assert_eq!(paths, ["/index.html", "/js/empty.js", "/js/one.js", "/js/two.js", "/novnc/include/input.js", "/novnc/include/keyboard.js", "/res/noise.bin"]);
+    assert_eq!(
+        paths,
+        [
+            "/index.html",
+            "/js/empty.js",
+            "/js/one.js",
+            "/js/two.js",
+            "/novnc/include/input.js",
+            "/novnc/include/keyboard.js",
+            "/res/noise.bin"
+        ]
+    );
     assert_eq!(fs.files as usize, fs.nodes.len(), "the root, 4 directories and 7 files");
     assert_eq!(fs.nodes.len(), 12);
 }
@@ -70,7 +81,8 @@ fn a_file_replaced_reads_back_and_every_other_file_keeps_its_compressed_blocks()
     assert_eq!(after.blocks, fs.blocks - 2 + longer.len().div_ceil(PAGE) as u32, "keyboard.js had 2 blocks");
     for (path, content) in files().into_iter().filter(|(path, _)| *path != "/novnc/include/keyboard.js") {
         assert_eq!(after.read(path).unwrap(), content, "{path}");
-        let (Some(was), Some(now)) = (fs.chunk_of(fs.find(path).unwrap()), after.chunk_of(after.find(path).unwrap())) else {
+        let (Some(was), Some(now)) = (fs.chunk_of(fs.find(path).unwrap()), after.chunk_of(after.find(path).unwrap()))
+        else {
             continue;
         };
         let blocks = |cramfs: &Cramfs, chunk: usize| -> Vec<Vec<u8>> {
@@ -86,7 +98,11 @@ fn a_file_that_shares_its_data_or_isnt_there_or_would_be_empty_is_refused() {
     let bytes = built();
     let fs = Cramfs::parse(&bytes).unwrap();
     for (path, content, said) in [
-        ("/js/one.js", b"var same = 2;\n".to_vec(), "/js/one.js shares its data with {\"/js/two.js\"}, the same file: replace them together"),
+        (
+            "/js/one.js",
+            b"var same = 2;\n".to_vec(),
+            "/js/one.js shares its data with {\"/js/two.js\"}, the same file: replace them together",
+        ),
         ("/js/missing.js", b"x".to_vec(), "the filesystem has no /js/missing.js"),
         ("/novnc/include/input.js", Vec::new(), "/novnc/include/input.js would be 0 bytes: cramfs takes 1 to 16777215"),
         ("/js/empty.js", b"x".to_vec(), "/js/empty.js is empty, so has no data to replace"),
@@ -110,7 +126,10 @@ fn a_cramfs_whose_crc_or_layout_is_off_is_refused() {
     let mut tail = bytes.clone();
     tail[fs.data_end + 1] = 0xAA;
     recrc(&mut tail);
-    assert_eq!(Cramfs::parse(&tail).unwrap_err().to_string(), format!("its bytes from the files' data's end, {}, to its end aren't zeros", fs.data_end));
+    assert_eq!(
+        Cramfs::parse(&tail).unwrap_err().to_string(),
+        format!("its bytes from the files' data's end, {}, to its end aren't zeros", fs.data_end)
+    );
 
     // A block with a byte after its zlib stream.
     let first = &fs.chunks[0];
@@ -132,7 +151,10 @@ fn a_cramfs_whose_crc_or_layout_is_off_is_refused() {
     let counted = u32::from_le_bytes(blocks[40..44].try_into().unwrap());
     blocks[40..44].copy_from_slice(&(counted + 1).to_le_bytes());
     recrc(&mut blocks);
-    assert_eq!(Cramfs::parse(&blocks).unwrap_err().to_string(), format!("its superblock counts {} blocks, and its files' data has {counted}", counted + 1));
+    assert_eq!(
+        Cramfs::parse(&blocks).unwrap_err().to_string(),
+        format!("its superblock counts {} blocks, and its files' data has {counted}", counted + 1)
+    );
 
     assert!(Cramfs::parse(&bytes[..bytes.len() - PAGE]).unwrap_err().to_string().starts_with("its superblock gives"));
     assert!(Cramfs::parse(&[0; 76]).unwrap_err().to_string().starts_with("no cramfs here"));

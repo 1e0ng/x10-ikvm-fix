@@ -67,7 +67,10 @@ async fn an_http_client_over_a_pinned_certificate_reaches_the_bmc_and_over_anoth
     assert_eq!(answer.status(), 200);
     let other = Trust::pinned(&"cd".repeat(32)).unwrap().config().unwrap();
     let client = x10_ikvm_fix::bmc::client(&other, std::time::Duration::from_secs(10)).unwrap();
-    assert!(client.get(format!("{url}/")).send().await.is_err(), "no request reaches a BMC whose certificate isn't the pinned one");
+    assert!(
+        client.get(format!("{url}/")).send().await.is_err(),
+        "no request reaches a BMC whose certificate isn't the pinned one"
+    );
 }
 
 #[test]

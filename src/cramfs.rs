@@ -199,7 +199,10 @@ impl<'a> Cramfs<'a> {
             "its superblock gives {size} bytes, and its region has {}",
             region.len()
         );
-        ensure!(size.is_multiple_of(PAGE), "its size, {size} bytes, isn't a whole number of 4 KiB pages, as mkcramfs 1.1 pads it");
+        ensure!(
+            size.is_multiple_of(PAGE),
+            "its size, {size} bytes, isn't a whole number of 4 KiB pages, as mkcramfs 1.1 pads it"
+        );
         let bytes = &region[..size];
         let crc = le32(bytes, CRC_AT);
         let computed = crc_of(bytes);
@@ -224,8 +227,14 @@ impl<'a> Cramfs<'a> {
             }
             let start = inode.offset as usize * 4;
             let end = start + inode.size as usize;
-            ensure!(start >= SUPERBLOCK && end <= size, "{parent}/'s entries, {start} to {end}, aren't in the filesystem");
-            ensure!(!directories.iter().any(|seen| seen.start < end && start < seen.end), "{parent}/'s entries overlap another directory's");
+            ensure!(
+                start >= SUPERBLOCK && end <= size,
+                "{parent}/'s entries, {start} to {end}, aren't in the filesystem"
+            );
+            ensure!(
+                !directories.iter().any(|seen| seen.start < end && start < seen.end),
+                "{parent}/'s entries overlap another directory's"
+            );
             directories.push(start..end);
             let mut at = start;
             while at < end {
@@ -235,8 +244,12 @@ impl<'a> Cramfs<'a> {
                 ensure!(inode.namelen > 0 && name_end <= end, "{parent}/ has an entry at {at} whose name doesn't fit");
                 let raw = &bytes[at + INODE..name_end];
                 let length = raw.iter().position(|&byte| byte == 0).unwrap_or(raw.len());
-                ensure!(length > 0 && raw[length..].iter().all(|&byte| byte == 0), "{parent}/ has an entry at {at} with an empty or ill-padded name");
-                let name = std::str::from_utf8(&raw[..length]).with_context(|| format!("{parent}/ has an entry at {at} whose name isn't UTF-8"))?;
+                ensure!(
+                    length > 0 && raw[length..].iter().all(|&byte| byte == 0),
+                    "{parent}/ has an entry at {at} with an empty or ill-padded name"
+                );
+                let name = std::str::from_utf8(&raw[..length])
+                    .with_context(|| format!("{parent}/ has an entry at {at} whose name isn't UTF-8"))?;
                 ensure!(name != "." && name != ".." && !name.contains('/'), "{parent}/ has an entry named {name:?}");
                 nodes.push(Node { path: format!("{parent}/{name}"), at, inode });
                 if inode.is_dir() {
@@ -248,7 +261,11 @@ impl<'a> Cramfs<'a> {
         directories.sort_by_key(|directory| directory.start);
         let mut directories_end = SUPERBLOCK;
         for directory in &directories {
-            ensure!(directory.start == directories_end, "the directories' entries leave {directories_end} to {} unaccounted for", directory.start);
+            ensure!(
+                directory.start == directories_end,
+                "the directories' entries leave {directories_end} to {} unaccounted for",
+                directory.start
+            );
             directories_end = directory.end;
         }
 
@@ -266,19 +283,35 @@ impl<'a> Cramfs<'a> {
             ensure!(inode.offset != 0, "{} has {} bytes and no data", node.path, inode.size);
             let start = inode.offset as usize * 4;
             if let Some(chunk) = by_start.get_mut(&start) {
-                ensure!(chunk.size == inode.size as usize, "{} shares its data with another file of another size", node.path);
+                ensure!(
+                    chunk.size == inode.size as usize,
+                    "{} shares its data with another file of another size",
+                    node.path
+                );
                 chunk.nodes.push(index);
                 continue;
             }
             let count = (inode.size as usize).div_ceil(PAGE);
             let blocks_start = start + 4 * count;
-            ensure!(start >= directories_end && blocks_start <= size, "{}'s data, at {start}, isn't after the directories and in the filesystem", node.path);
+            ensure!(
+                start >= directories_end && blocks_start <= size,
+                "{}'s data, at {start}, isn't after the directories and in the filesystem",
+                node.path
+            );
             let mut ends = Vec::with_capacity(count);
             let mut begin = blocks_start;
             for block in 0..count {
                 let end = le32(bytes, start + 4 * block) as usize;
-                ensure!(end > begin, "{}'s block {block} ends at {end}, not after it begins at {begin} (a hole, which mkcramfs 1.1 doesn't write)", node.path);
-                ensure!(end - begin <= MAX_BLOCK && end <= size, "{}'s block {block}, {begin} to {end}, is too long or past the end", node.path);
+                ensure!(
+                    end > begin,
+                    "{}'s block {block} ends at {end}, not after it begins at {begin} (a hole, which mkcramfs 1.1 doesn't write)",
+                    node.path
+                );
+                ensure!(
+                    end - begin <= MAX_BLOCK && end <= size,
+                    "{}'s block {block}, {begin} to {end}, is too long or past the end",
+                    node.path
+                );
                 ends.push(end);
                 begin = end;
             }
@@ -289,10 +322,20 @@ impl<'a> Cramfs<'a> {
         for chunk in &chunks {
             ensure!(chunk.start == data_end, "the files' data leaves {data_end} to {} unaccounted for", chunk.start);
             data_end = align4(chunk.end());
-            ensure!(bytes[chunk.end()..data_end].iter().all(|&byte| byte == 0), "the padding after the data at {} isn't zeros", chunk.start);
+            ensure!(
+                bytes[chunk.end()..data_end].iter().all(|&byte| byte == 0),
+                "the padding after the data at {} isn't zeros",
+                chunk.start
+            );
         }
-        ensure!(bytes[data_end..].iter().all(|&byte| byte == 0), "its bytes from the files' data's end, {data_end}, to its end aren't zeros");
-        ensure!(size == data_end.next_multiple_of(PAGE), "its size, {size}, isn't its data's end, {data_end}, rounded up to 4 KiB");
+        ensure!(
+            bytes[data_end..].iter().all(|&byte| byte == 0),
+            "its bytes from the files' data's end, {data_end}, to its end aren't zeros"
+        );
+        ensure!(
+            size == data_end.next_multiple_of(PAGE),
+            "its size, {size}, isn't its data's end, {data_end}, rounded up to 4 KiB"
+        );
 
         let counted: usize = chunks.iter().map(|chunk| chunk.ends.len()).sum();
         let blocks = le32(bytes, 40);
@@ -355,9 +398,14 @@ impl<'a> Cramfs<'a> {
             let want = (chunk.size - number * PAGE).min(PAGE);
             let mut inflater = flate2::Decompress::new(true);
             let mut page = Vec::with_capacity(want + 1);
-            let status = inflater.decompress_vec(&self.bytes[block.clone()], &mut page, flate2::FlushDecompress::Finish);
+            let status =
+                inflater.decompress_vec(&self.bytes[block.clone()], &mut page, flate2::FlushDecompress::Finish);
             let whole = matches!(status, Ok(flate2::Status::StreamEnd)) && inflater.total_in() as usize == block.len();
-            ensure!(whole && page.len() == want, "block {number}, at {}, isn't one zlib stream of {want} bytes", block.start);
+            ensure!(
+                whole && page.len() == want,
+                "block {number}, at {}, isn't one zlib stream of {want} bytes",
+                block.start
+            );
             data.extend_from_slice(&page);
         }
         Ok(data)
@@ -375,10 +423,19 @@ impl<'a> Cramfs<'a> {
         for (path, content) in replacements {
             let index = self.find(path)?;
             ensure!(self.nodes[index].inode.is_file(), "{path} isn't a regular file");
-            ensure!(!content.is_empty() && content.len() <= MAX_SIZE, "{path} would be {} bytes: cramfs takes 1 to {MAX_SIZE}", content.len());
+            ensure!(
+                !content.is_empty() && content.len() <= MAX_SIZE,
+                "{path} would be {} bytes: cramfs takes 1 to {MAX_SIZE}",
+                content.len()
+            );
             let chunk = self.chunk_of(index).ok_or_else(|| anyhow!("{path} is empty, so has no data to replace"))?;
             if let [_, _, ..] = self.chunks[chunk].nodes[..] {
-                let others: BTreeSet<&str> = self.chunks[chunk].nodes.iter().map(|&node| self.nodes[node].path.as_str()).filter(|other| other != path).collect();
+                let others: BTreeSet<&str> = self.chunks[chunk]
+                    .nodes
+                    .iter()
+                    .map(|&node| self.nodes[node].path.as_str())
+                    .filter(|other| other != path)
+                    .collect();
                 bail!("{path} shares its data with {others:?}, the same file: replace them together");
             }
             replaced.insert(chunk, content);
@@ -395,7 +452,8 @@ impl<'a> Cramfs<'a> {
                 }
                 None => {
                     for &end in &chunk.ends {
-                        let moved = u32::try_from(end - chunk.start + start).context("the filesystem outgrows 4 GiB")?;
+                        let moved =
+                            u32::try_from(end - chunk.start + start).context("the filesystem outgrows 4 GiB")?;
                         out.extend_from_slice(&moved.to_le_bytes());
                     }
                     out.extend_from_slice(&self.bytes[chunk.blocks_start()..chunk.end()]);
@@ -404,7 +462,10 @@ impl<'a> Cramfs<'a> {
                 }
             };
             out.resize(align4(out.len()), 0);
-            let offset = u32::try_from(start / 4).ok().filter(|offset| *offset < 1 << 26).ok_or_else(|| anyhow!("data at {start}, past cramfs's reach"))?;
+            let offset = u32::try_from(start / 4)
+                .ok()
+                .filter(|offset| *offset < 1 << 26)
+                .ok_or_else(|| anyhow!("data at {start}, past cramfs's reach"))?;
             for &node in &chunk.nodes {
                 let Node { at, inode, .. } = &self.nodes[node];
                 let inode = Inode { offset, size: size as u32, ..*inode };

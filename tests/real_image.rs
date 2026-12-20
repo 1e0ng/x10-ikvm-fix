@@ -25,7 +25,8 @@ use x10_ikvm_fix::testing::PARTITIONS;
 const BUILT: &str = "ef929299df14369ddfa72100ca52c2f9a6d1b05b39d6c785e4e66894b6a2b5ae";
 
 fn image() -> Vec<u8> {
-    let path = std::env::var("BMC_FIRMWARE_ZIP").expect("BMC_FIRMWARE_ZIP: the path of REDFISH_X10_390_20200717_unsigned.zip");
+    let path =
+        std::env::var("BMC_FIRMWARE_ZIP").expect("BMC_FIRMWARE_ZIP: the path of REDFISH_X10_390_20200717_unsigned.zip");
     let loaded = load(&std::fs::read(&path).expect("reading BMC_FIRMWARE_ZIP"), &X10_390).unwrap();
     assert!(loaded.known, "{:?}", loaded.said);
     loaded.image
@@ -51,9 +52,15 @@ fn as_served(template: &str) -> String {
 fn the_real_390_reads_whole_patches_as_the_diffs_say_and_builds_the_image_named() {
     let bytes = image();
     let image = Image::parse(&bytes).unwrap();
-    let partitions: Vec<Partition> = PARTITIONS.iter().map(|(name, offset, size)| Partition { name: name.to_string(), offset: *offset, size: *size }).collect();
+    let partitions: Vec<Partition> = PARTITIONS
+        .iter()
+        .map(|(name, offset, size)| Partition { name: name.to_string(), offset: *offset, size: *size })
+        .collect();
     assert_eq!(image.partitions, partitions);
-    assert_eq!(image.index.get("out_webfs_img.bin").unwrap().text(), "[img]: 1700000 71a00a e79c6557 out_webfs_img.bin");
+    assert_eq!(
+        image.index.get("out_webfs_img.bin").unwrap().text(),
+        "[img]: 1700000 71a00a e79c6557 out_webfs_img.bin"
+    );
 
     let (same, _) = image.rebuild(&BTreeMap::new()).unwrap();
     assert!(same == bytes, "a repack with no change is the same bytes");
@@ -62,7 +69,10 @@ fn the_real_390_reads_whole_patches_as_the_diffs_say_and_builds_the_image_named(
     for patch in X10_390.patches {
         assert_eq!(sha256(&patched[patch.path]), patch.patched, "{}", patch.path);
     }
-    assert_eq!(key_table(&image, &X10_390).unwrap(), "each of the table's 106 keys comes out through the BMC's Keymap as its own USB HID usage");
+    assert_eq!(
+        key_table(&image, &X10_390).unwrap(),
+        "each of the table's 106 keys comes out through the BMC's Keymap as its own USB HID usage"
+    );
 
     // The iKVM page as the BMC serves it, its tags filled in: patched in flight into the patch's, filled in the same.
     let prepared = prepare(&image, &X10_390).unwrap();
@@ -83,7 +93,10 @@ fn the_real_390_reads_whole_patches_as_the_diffs_say_and_builds_the_image_named(
     let after = Image::parse(&built.image).unwrap();
     let areas = x10_ikvm_fix::image::rebuilt_areas(&image, &after).unwrap();
     for range in differing(&bytes, &built.image, GAP) {
-        assert!(areas.iter().any(|area| area.start <= range.start && range.end <= area.end), "{range:?} outside {areas:?}");
+        assert!(
+            areas.iter().any(|area| area.start <= range.start && range.end <= area.end),
+            "{range:?} outside {areas:?}"
+        );
     }
     println!("{}", built.report);
     assert_eq!(sha256(&built.image), BUILT, "the image this patch builds from 3.90");
@@ -126,10 +139,14 @@ fn windows(bytes: &[u8]) -> Vec<(usize, u64)> {
         return Vec::new();
     }
     let top = (1..WINDOW).fold(1u64, |power, _| power.wrapping_mul(BASE));
-    let mut hash = bytes[..WINDOW].iter().fold(0u64, |hash, &byte| hash.wrapping_mul(BASE).wrapping_add(u64::from(byte)));
+    let mut hash =
+        bytes[..WINDOW].iter().fold(0u64, |hash, &byte| hash.wrapping_mul(BASE).wrapping_add(u64::from(byte)));
     let mut all = vec![(0, hash)];
     for start in 1..=bytes.len() - WINDOW {
-        hash = hash.wrapping_sub(u64::from(bytes[start - 1]).wrapping_mul(top)).wrapping_mul(BASE).wrapping_add(u64::from(bytes[start + WINDOW - 1]));
+        hash = hash
+            .wrapping_sub(u64::from(bytes[start - 1]).wrapping_mul(top))
+            .wrapping_mul(BASE)
+            .wrapping_add(u64::from(bytes[start + WINDOW - 1]));
         all.push((start, hash));
     }
     all
@@ -159,7 +176,10 @@ fn longest_shared(ours: &[(String, Vec<u8>)], theirs: &[(String, Vec<u8>)]) -> V
                     back += 1;
                 }
                 let mut forward = WINDOW;
-                while start + forward < mine.len() && at + forward < bytes.len() && mine[start + forward] == bytes[at + forward] {
+                while start + forward < mine.len()
+                    && at + forward < bytes.len()
+                    && mine[start + forward] == bytes[at + forward]
+                {
                     forward += 1;
                 }
                 let run = &mine[start - back..start + forward];
@@ -177,10 +197,13 @@ fn longest_shared(ours: &[(String, Vec<u8>)], theirs: &[(String, Vec<u8>)]) -> V
 fn no_file_of_the_repository_holds_more_than_a_line_of_the_vendors_web_filesystem() {
     let bytes = image();
     let image = Image::parse(&bytes).unwrap();
-    let theirs: Vec<(String, Vec<u8>)> = image.web.files().iter().map(|node| (node.path.clone(), image.web.read(&node.path).unwrap())).collect();
+    let theirs: Vec<(String, Vec<u8>)> =
+        image.web.files().iter().map(|node| (node.path.clone(), image.web.read(&node.path).unwrap())).collect();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let ours: Vec<(String, Vec<u8>)> =
-        tree(root).into_iter().map(|path| (path.strip_prefix(root).unwrap().display().to_string(), std::fs::read(&path).unwrap())).collect();
+    let ours: Vec<(String, Vec<u8>)> = tree(root)
+        .into_iter()
+        .map(|path| (path.strip_prefix(root).unwrap().display().to_string(), std::fs::read(&path).unwrap()))
+        .collect();
     let longest_line = X10_390
         .patches
         .iter()
@@ -198,6 +221,9 @@ fn no_file_of_the_repository_holds_more_than_a_line_of_the_vendors_web_filesyste
             }
         }
     }
-    println!("the longest run shared: {} bytes ({}); the longest line of the vendor's a diff carries: {longest_line} bytes", worst.0, worst.1);
+    println!(
+        "the longest run shared: {} bytes ({}); the longest line of the vendor's a diff carries: {longest_line} bytes",
+        worst.0, worst.1
+    );
     assert!(worst.0 <= longest_line + 1, "{} bytes in a row of the vendor's: {}", worst.0, worst.1);
 }

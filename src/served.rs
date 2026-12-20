@@ -36,9 +36,14 @@ impl Compared {
         let image = self.image.as_deref().unwrap_or_default();
         match &self.verdict {
             Verdict::Same => format!("ok {} is the image's {image}, byte for byte", self.served),
-            Verdict::Filled(tags) => format!("ok {} is the image's {image}, its {tags} tag(s) filled in by the CGI, its CSRF script aside", self.served),
+            Verdict::Filled(tags) => format!(
+                "ok {} is the image's {image}, its {tags} tag(s) filled in by the CGI, its CSRF script aside",
+                self.served
+            ),
             Verdict::Differs => format!("NOT OK {} isn't the image's {image}", self.served),
-            Verdict::NotInImage => format!("note: {} is no file of the image's web filesystem (a CGI's answer)", self.served),
+            Verdict::NotInImage => {
+                format!("note: {} is no file of the image's web filesystem (a CGI's answer)", self.served)
+            }
         }
     }
 }
@@ -83,7 +88,8 @@ pub fn compare(web: &Cramfs, served: &[(String, Vec<u8>)]) -> Result<Vec<Compare
     let mut compared = Vec::new();
     for (path, bytes) in served {
         let direct = format!("/{path}");
-        let page = path.strip_suffix(".html").filter(|stem| !stem.contains('/')).map(|stem| format!("/page/{stem}.www"));
+        let page =
+            path.strip_suffix(".html").filter(|stem| !stem.contains('/')).map(|stem| format!("/page/{stem}.www"));
         let (image, verdict) = if web.find(&direct).is_ok() {
             let verdict = if web.read(&direct)? == *bytes { Verdict::Same } else { Verdict::Differs };
             (Some(direct), verdict)

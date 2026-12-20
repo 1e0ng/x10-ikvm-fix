@@ -54,15 +54,34 @@ const UPGRADE_WITHIN: Duration = Duration::from_secs(30);
 
 /// Headers of one connection, not of the request or the answer, never forwarded (RFC 9110, 7.6.1), nor those a
 /// `Connection` names; but a WebSocket upgrade's own `Connection` and `Upgrade`.
-const HOP_BY_HOP: &[&str] =
-    &["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"];
+const HOP_BY_HOP: &[&str] = &[
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
 
 /// What a browser sends that would have the BMC answer a file to be checked with less than its own bytes, whole and
 /// unzipped: "not modified", a range, or a compressed body.
-const NOT_WHOLE: &[&str] = &["accept-encoding", "if-match", "if-modified-since", "if-none-match", "if-range", "if-unmodified-since", "range"];
+const NOT_WHOLE: &[&str] =
+    &["accept-encoding", "if-match", "if-modified-since", "if-none-match", "if-range", "if-unmodified-since", "range"];
 
 /// What the BMC says of its own bytes, which a file the patch replaced no longer has.
-const OF_ITS_BYTES: &[&str] = &["accept-ranges", "cache-control", "content-encoding", "content-md5", "content-range", "etag", "expires", "last-modified"];
+const OF_ITS_BYTES: &[&str] = &[
+    "accept-ranges",
+    "cache-control",
+    "content-encoding",
+    "content-md5",
+    "content-range",
+    "etag",
+    "expires",
+    "last-modified",
+];
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The settings.
@@ -116,7 +135,10 @@ fn named_by_connection(headers: &HeaderMap) -> Vec<String> {
 
 /// Whether `headers` ask to upgrade the connection to a WebSocket, as the console's viewer asks.
 pub fn is_websocket(headers: &HeaderMap) -> bool {
-    headers.get(UPGRADE).and_then(|value| value.to_str().ok()).is_some_and(|value| value.trim().eq_ignore_ascii_case("websocket"))
+    headers
+        .get(UPGRADE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("websocket"))
         && named_by_connection(headers).iter().any(|name| name == "upgrade")
 }
 
@@ -146,7 +168,9 @@ fn text<'a>(name: &str, value: &'a HeaderValue) -> Result<&'a str> {
 fn rewritten(name: &str, value: &HeaderValue, from: &[&str], to: &str) -> Result<HeaderValue> {
     let address = text(name, value)?;
     match from.iter().find_map(|from| rebased(address, from, to)) {
-        Some(address) => HeaderValue::from_str(&address).map_err(|_| anyhow!("its {name}, rewritten, isn't a header's value")),
+        Some(address) => {
+            HeaderValue::from_str(&address).map_err(|_| anyhow!("its {name}, rewritten, isn't a header's value"))
+        }
         None => Ok(value.clone()),
     }
 }
@@ -162,7 +186,11 @@ pub fn to_bmc(headers: &HeaderMap, proxy: &str, bmc: &str, checked: bool) -> Res
     let mut out = HeaderMap::new();
     for (name, value) in headers {
         let lower = name.as_str();
-        if lower == "host" || lower == "content-length" || of_one_connection(lower, &named, websocket) || (checked && NOT_WHOLE.contains(&lower)) {
+        if lower == "host"
+            || lower == "content-length"
+            || of_one_connection(lower, &named, websocket)
+            || (checked && NOT_WHOLE.contains(&lower))
+        {
             continue;
         }
         let value = match lower {
@@ -184,7 +212,8 @@ pub fn for_plain_http(cookie: &str) -> String {
     let (pair, attributes) = cookie.split_once(';').unwrap_or((cookie, ""));
     let mut kept = vec![pair.trim()];
     for attribute in attributes.split(';').map(str::trim).filter(|attribute| !attribute.is_empty()) {
-        let (name, value) = attribute.split_once('=').map_or((attribute, ""), |(name, value)| (name.trim(), value.trim()));
+        let (name, value) =
+            attribute.split_once('=').map_or((attribute, ""), |(name, value)| (name.trim(), value.trim()));
         let secure_only = name.eq_ignore_ascii_case("secure")
             || name.eq_ignore_ascii_case("domain")
             || (name.eq_ignore_ascii_case("samesite") && value.eq_ignore_ascii_case("none"));
@@ -216,7 +245,8 @@ pub fn to_browser(headers: &HeaderMap, proxy: &str, bmc: &str, websocket: bool, 
         }
         let value = match lower {
             "location" | "content-location" => rewritten(lower, value, &[bmc, &bmc_443], proxy)?,
-            "set-cookie" => HeaderValue::from_str(&for_plain_http(text(lower, value)?)).map_err(|_| anyhow!("its set-cookie, rewritten, isn't a header's value"))?,
+            "set-cookie" => HeaderValue::from_str(&for_plain_http(text(lower, value)?))
+                .map_err(|_| anyhow!("its set-cookie, rewritten, isn't a header's value"))?,
             _ => value.clone(),
         };
         out.append(name.clone(), value);
@@ -233,7 +263,8 @@ pub fn to_browser(headers: &HeaderMap, proxy: &str, bmc: &str, websocket: bool, 
 /// How the log names a request: its method and path, and of its query only the page it opens, `url_name`, if that is
 /// a plain name; never a cookie, a body, nor any other value a query holds.
 pub fn logged(method: &Method, path: &str, query: Option<&str>) -> String {
-    let page = live::url_name(query).filter(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    let page = live::url_name(query)
+        .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
     match (page, query) {
         (Some(page), _) => format!("{method} {path}?url_name={page}"),
         (None, Some(query)) if !query.is_empty() => format!("{method} {path}?…"),
@@ -265,16 +296,33 @@ impl Upstream {
         ensure!(target.https, "{url}: the BMC's https:// address");
         let address = target.resolve()?;
         let client = Upstream::client().use_preconfigured_tls(ClientConfig::clone(&tls)).build()?;
-        Ok(Upstream { origin: target.origin(), client, address, host: target.host, server_name: target.server_name, tls: Some(tls) })
+        Ok(Upstream {
+            origin: target.origin(),
+            client,
+            address,
+            host: target.host,
+            server_name: target.server_name,
+            tls: Some(tls),
+        })
     }
 
     /// A stand-in at `origin`, `http://127.0.0.1:<port>`, for a test.
     pub fn at(origin: &str) -> Result<Upstream> {
         let origin = origin.trim_end_matches('/');
-        let host = origin.strip_prefix("http://").ok_or_else(|| anyhow!("a stand-in's origin is http://<address>:<port>, not {origin}"))?;
-        let address: SocketAddr = host.parse().with_context(|| format!("a stand-in's origin is http://<address>:<port>, not {origin}"))?;
+        let host = origin
+            .strip_prefix("http://")
+            .ok_or_else(|| anyhow!("a stand-in's origin is http://<address>:<port>, not {origin}"))?;
+        let address: SocketAddr =
+            host.parse().with_context(|| format!("a stand-in's origin is http://<address>:<port>, not {origin}"))?;
         let server_name = rustls::pki_types::ServerName::IpAddress(address.ip().into());
-        Ok(Upstream { origin: origin.to_string(), client: Upstream::client().build()?, address, host: host.to_string(), server_name, tls: None })
+        Ok(Upstream {
+            origin: origin.to_string(),
+            client: Upstream::client().build()?,
+            address,
+            host: host.to_string(),
+            server_name,
+            tls: None,
+        })
     }
 
     /// The client to the BMC, which takes an answer's header folded onto the line before it as RFC 9112 (5.2) lets a
@@ -354,15 +402,22 @@ pub fn answer_head(head: &[u8]) -> Result<(StatusCode, HeaderMap)> {
     let mut lines = head.split(|&byte| byte == b'\n').map(|line| line.strip_suffix(b"\r").unwrap_or(line));
     let status = lines.next().and_then(|line| std::str::from_utf8(line).ok()).unwrap_or_default();
     let code = match status.split(' ').collect::<Vec<_>>()[..] {
-        [version, code, ..] if version.starts_with("HTTP/1.") => code.parse::<u16>().ok().and_then(|code| StatusCode::from_u16(code).ok()),
+        [version, code, ..] if version.starts_with("HTTP/1.") => {
+            code.parse::<u16>().ok().and_then(|code| StatusCode::from_u16(code).ok())
+        }
         _ => None,
     };
     let code = code.ok_or_else(|| anyhow!("the BMC's answer starts {status:?}, no HTTP status line"))?;
     let mut headers = HeaderMap::new();
     for line in lines.take_while(|line| !line.is_empty()) {
-        let colon = line.iter().position(|&byte| byte == b':').ok_or_else(|| anyhow!("the BMC's answer has a header line with no colon"))?;
-        let name = HeaderName::from_bytes(line[..colon].trim_ascii()).map_err(|_| anyhow!("the BMC's answer has a header's name that isn't one"))?;
-        let value = HeaderValue::from_bytes(line[colon + 1..].trim_ascii()).map_err(|_| anyhow!("the BMC's answer's {name} isn't a header's value"))?;
+        let colon = line
+            .iter()
+            .position(|&byte| byte == b':')
+            .ok_or_else(|| anyhow!("the BMC's answer has a header line with no colon"))?;
+        let name = HeaderName::from_bytes(line[..colon].trim_ascii())
+            .map_err(|_| anyhow!("the BMC's answer has a header's name that isn't one"))?;
+        let value = HeaderValue::from_bytes(line[colon + 1..].trim_ascii())
+            .map_err(|_| anyhow!("the BMC's answer's {name} isn't a header's value"))?;
         headers.append(name, value);
     }
     Ok((code, headers))
@@ -412,7 +467,13 @@ fn plain(status: StatusCode, text: &str) -> Response<Full<Bytes>> {
 
 /// The proxy: every connection `listener` accepts served, HTTP/1.1 with upgrades, each request forwarded to
 /// `upstream`, the files of `prepared` patched on the way, until `until`; a line in `log` for each.
-pub async fn serve(listener: TcpListener, upstream: Upstream, prepared: Vec<Prepared>, until: tokio::time::Instant, log: Log) -> Result<()> {
+pub async fn serve(
+    listener: TcpListener,
+    upstream: Upstream,
+    prepared: Vec<Prepared>,
+    until: tokio::time::Instant,
+    log: Log,
+) -> Result<()> {
     let shared = Arc::new(Shared { upstream, prepared, log });
     loop {
         let stream = tokio::select! {
@@ -447,7 +508,8 @@ async fn answer(shared: &Shared, request: Request<Incoming>) -> Response<Full<By
 
 /// `request` forwarded to the BMC, and its answer as the browser is to get it, with what was done to it.
 async fn forward(shared: &Shared, mut request: Request<Incoming>) -> Result<(Response<Full<Bytes>>, String), Failed> {
-    let proxy = proxy_origin(request.headers()).map_err(|error| Failed(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
+    let proxy =
+        proxy_origin(request.headers()).map_err(|error| Failed(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
     let bmc = shared.upstream.origin.as_str();
     let path = request.uri().path_and_query().map_or("/", |path| path.as_str()).to_string();
     let url = format!("{bmc}{path}");
@@ -466,7 +528,9 @@ async fn forward(shared: &Shared, mut request: Request<Incoming>) -> Result<(Res
     let method = request.method().clone();
     let body = match Limited::new(request.into_body(), BODY_LIMIT).collect().await {
         Ok(body) => body.to_bytes(),
-        Err(error) if error.is::<LengthLimitError>() => return Err(Failed(StatusCode::PAYLOAD_TOO_LARGE, format!("a body over {BODY_LIMIT} bytes"))),
+        Err(error) if error.is::<LengthLimitError>() => {
+            return Err(Failed(StatusCode::PAYLOAD_TOO_LARGE, format!("a body over {BODY_LIMIT} bytes")));
+        }
         Err(error) => return Err(Failed(StatusCode::BAD_REQUEST, format!("the browser's body: {error}"))),
     };
     let mut sent = shared.upstream.client.request(method.clone(), &url).headers(headers).timeout(ANSWER_WITHIN);
@@ -482,10 +546,15 @@ async fn forward(shared: &Shared, mut request: Request<Incoming>) -> Result<(Res
             Passed::Patched { bytes, said } => (Bytes::from(bytes), true, said),
             Passed::Original { said } => (bytes, false, said),
         },
-        Some(prepared) => (bytes, false, format!("NOT patched, passed through as served: the BMC answered {status} for {}", prepared.patch.path)),
+        Some(prepared) => (
+            bytes,
+            false,
+            format!("NOT patched, passed through as served: the BMC answered {status} for {}", prepared.patch.path),
+        ),
         None => (bytes, false, String::new()),
     };
-    let headers = to_browser(&headers, &proxy, bmc, false, replaced).map_err(|error| Failed(StatusCode::BAD_GATEWAY, format!("the BMC's answer: {error:#}")))?;
+    let headers = to_browser(&headers, &proxy, bmc, false, replaced)
+        .map_err(|error| Failed(StatusCode::BAD_GATEWAY, format!("the BMC's answer: {error:#}")))?;
     Ok((response(status, headers, bytes), what))
 }
 
@@ -511,11 +580,20 @@ async fn upgrade(
     let (mut socket, head) = match opened {
         Ok(Ok(opened)) => opened,
         Ok(Err(error)) => return Err(Failed(StatusCode::BAD_GATEWAY, format!("the BMC: {error:#}"))),
-        Err(_) => return Err(Failed(StatusCode::GATEWAY_TIMEOUT, format!("the BMC didn't answer the WebSocket's handshake within {} s", UPGRADE_WITHIN.as_secs()))),
+        Err(_) => {
+            return Err(Failed(
+                StatusCode::GATEWAY_TIMEOUT,
+                format!("the BMC didn't answer the WebSocket's handshake within {} s", UPGRADE_WITHIN.as_secs()),
+            ));
+        }
     };
-    let (status, answered) = answer_head(&head).map_err(|error| Failed(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+    let (status, answered) =
+        answer_head(&head).map_err(|error| Failed(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
     if status != StatusCode::SWITCHING_PROTOCOLS {
-        return Err(Failed(StatusCode::BAD_GATEWAY, format!("the BMC didn't take the WebSocket: it answered {status}")));
+        return Err(Failed(
+            StatusCode::BAD_GATEWAY,
+            format!("the BMC didn't take the WebSocket: it answered {status}"),
+        ));
     }
     let headers = to_browser(&answered, proxy, &upstream.origin, true, false)
         .map_err(|error| Failed(StatusCode::BAD_GATEWAY, format!("the BMC's answer: {error:#}")))?;
@@ -525,11 +603,17 @@ async fn upgrade(
         let ended = match browser.await {
             Ok(browser) => match tokio::io::copy_bidirectional(&mut TokioIo::new(browser), &mut socket).await {
                 Ok((to_bmc, to_browser)) => {
-                    format!("closed after {} s: {to_bmc} bytes to the BMC, {to_browser} to the browser", opened.elapsed().as_secs())
+                    format!(
+                        "closed after {} s: {to_bmc} bytes to the BMC, {to_browser} to the browser",
+                        opened.elapsed().as_secs()
+                    )
                 }
                 // The BMC ends its side without TLS's close_notify, as it does after a WebSocket's close.
                 Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    format!("closed by the BMC after {} s, without TLS's close_notify, as it closes them", opened.elapsed().as_secs())
+                    format!(
+                        "closed by the BMC after {} s, without TLS's close_notify, as it closes them",
+                        opened.elapsed().as_secs()
+                    )
                 }
                 Err(error) => format!("ended after {} s: {error}", opened.elapsed().as_secs()),
             },
@@ -538,17 +622,29 @@ async fn upgrade(
         log(format!("{} the WebSocket {path} {ended}", clock(now())));
     });
     let over = if upstream.tls.is_some() { "over TLS" } else { "plain" };
-    Ok((response(status, headers, Bytes::new()), format!("the console's WebSocket, passed through to the BMC's, {over}, on a connection of its own")))
+    Ok((
+        response(status, headers, Bytes::new()),
+        format!("the console's WebSocket, passed through to the BMC's, {over}, on a connection of its own"),
+    ))
 }
 
 /// `preview`: the proxy on `listen`, in front of `upstream` with `prepared`'s files patched, until `lasting` is up; each
 /// request's line on standard output as it goes. What it says at the end.
-pub async fn run(listen: SocketAddr, lasting: Duration, upstream: Upstream, prepared: Vec<Prepared>, trust: &str) -> Result<String> {
+pub async fn run(
+    listen: SocketAddr,
+    lasting: Duration,
+    upstream: Upstream,
+    prepared: Vec<Prepared>,
+    trust: &str,
+) -> Result<String> {
     let listener = TcpListener::bind(listen).await.with_context(|| format!("listening on {listen}"))?;
     let at = listener.local_addr()?;
     let until = now() + lasting.as_secs() as i64;
     let patched: Vec<&str> = prepared.iter().map(|one| one.patch.path).collect();
-    println!("The patched iKVM console's preview, in front of the BMC at {}, its certificate {trust}:", upstream.origin);
+    println!(
+        "The patched iKVM console's preview, in front of the BMC at {}, its certificate {trust}:",
+        upstream.origin
+    );
     println!("  open http://{at}/ in your browser, sign in as at the BMC, then Remote Control > iKVM/HTML5.");
     println!("  Patched on the way, each only where the BMC's is 3.90's: {}.", patched.join(", "));
     println!("  No login kept or added; each request logged by its path and status, never a cookie or a body.");

@@ -40,7 +40,11 @@ fn shift_and_the_quote_key_stay_on_the_quote_key() {
     assert_eq!(sent("ShiftLeft"), 0xe1);
     assert_eq!(sent("ShiftRight"), 0xe5);
     assert_eq!(keymap()[&u32::from(b'_')], 0x2d, "the old way: the minus key's");
-    assert_eq!(keymap()[&u32::from(b'"')], 0x34, "the Keymap sends a shifted keysym on its key too, so the table's choice of the unshifted one is the US key's own");
+    assert_eq!(
+        keymap()[&u32::from(b'"')],
+        0x34,
+        "the Keymap sends a shifted keysym on its key too, so the table's choice of the unshifted one is the US key's own"
+    );
 }
 
 #[test]
@@ -80,7 +84,13 @@ fn the_numpad_and_the_f_keys_are_covered_each_as_itself() {
 #[test]
 fn every_key_of_the_table_comes_out_as_its_own_usage_and_every_us_key_is_in_it() {
     let said = keys::check(&table(), &keymap()).unwrap();
-    assert_eq!(said, format!("each of the table's {} keys comes out through the BMC's Keymap as its own USB HID usage", USAGES.len()));
+    assert_eq!(
+        said,
+        format!(
+            "each of the table's {} keys comes out through the BMC's Keymap as its own USB HID usage",
+            USAGES.len()
+        )
+    );
     assert_eq!(table().len(), USAGES.len());
 }
 
@@ -97,16 +107,28 @@ fn a_table_that_sends_a_key_elsewhere_or_misses_one_is_refused() {
     );
     let mut absent = table();
     absent.insert("Pause".to_string(), 0xfe03);
-    assert!(keys::check(&absent, &keymap()).unwrap_err().to_string().contains("Pause's keysym 0xfe03 isn't in the Keymap"));
+    assert!(
+        keys::check(&absent, &keymap()).unwrap_err().to_string().contains("Pause's keysym 0xfe03 isn't in the Keymap")
+    );
 }
 
 #[test]
 fn the_table_and_the_keymap_read_as_the_scripts_write_them() {
     let script = "var a = {};\n    var usKeysymByCode = {\n        'KeyA': 0x61, 'Enter': 65293,\n        // a comment, with a comma\n        'Tab': 0xff09\n    };\n";
     let read = keys::table(script).unwrap();
-    assert_eq!(read, BTreeMap::from([("Enter".to_string(), 0xff0d), ("KeyA".to_string(), 0x61), ("Tab".to_string(), 0xff09)]));
-    assert_eq!(keys::table("var usKeysymByCode = { 'KeyA': 0x61, 'KeyA': 0x62 };").unwrap_err().to_string(), "keyboard.js's table gives KeyA twice");
+    assert_eq!(
+        read,
+        BTreeMap::from([("Enter".to_string(), 0xff0d), ("KeyA".to_string(), 0x61), ("Tab".to_string(), 0xff09)])
+    );
+    assert_eq!(
+        keys::table("var usKeysymByCode = { 'KeyA': 0x61, 'KeyA': 0x62 };").unwrap_err().to_string(),
+        "keyboard.js's table gives KeyA twice"
+    );
     assert!(keys::table("no table").is_err());
     let keymap = keys::keymap("x;this.Keymap=[[65,4],[97,\n4],[65,9]];y").unwrap();
-    assert_eq!(keymap, BTreeMap::from([(65, 4), (97, 4)]), "the first entry for a keysym, as keyEventInsyde's search takes it");
+    assert_eq!(
+        keymap,
+        BTreeMap::from([(65, 4), (97, 4)]),
+        "the first entry for a keysym, as keyEventInsyde's search takes it"
+    );
 }

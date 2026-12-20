@@ -30,7 +30,11 @@ pub struct Login {
 
 impl std::fmt::Debug for Login {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Login").field("url", &self.url).field("user", &self.user).field("password", &"(not shown)").finish()
+        f.debug_struct("Login")
+            .field("url", &self.url)
+            .field("user", &self.user)
+            .field("password", &"(not shown)")
+            .finish()
     }
 }
 
@@ -69,7 +73,9 @@ pub fn client(tls: &Arc<ClientConfig>, within: Duration) -> Result<reqwest::Clie
 pub fn encode_uri_component(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => (byte as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                (byte as char).to_string()
+            }
             _ => format!("%{byte:02X}"),
         })
         .collect()
@@ -78,7 +84,12 @@ pub fn encode_uri_component(text: &str) -> String {
 /// What the pages' scripts post to `/cgi/ipmi.cgi` to ask `op` (`LOCK_UPLOAD_FW.XML`) at Unix time `at`: its parameters
 /// `op=(0,0)&time_stamp=…`, as Prototype 1.5.0's `Ajax.Request` encodes them.
 pub fn ajax_body(op: &str, at: i64) -> String {
-    format!("{}={}&time_stamp={}", encode_uri_component(op), encode_uri_component("(0,0)"), encode_uri_component(&js_date(at)))
+    format!(
+        "{}={}&time_stamp={}",
+        encode_uri_component(op),
+        encode_uri_component("(0,0)"),
+        encode_uri_component(&js_date(at))
+    )
 }
 
 /// The CSRF token `page` gives, by its `SmcCsrfInsert ("CSRF_TOKEN", "…")`. An error for a page with none, as the
@@ -87,10 +98,14 @@ pub fn csrf_of(page: &str) -> Result<String> {
     let mut found = Vec::new();
     for (at, call) in page.match_indices("SmcCsrfInsert") {
         let rest = page[at + call.len()..].trim_start();
-        let Some(rest) = rest.strip_prefix('(').map(str::trim_start).and_then(|rest| rest.strip_prefix("\"CSRF_TOKEN\"")) else {
+        let Some(rest) =
+            rest.strip_prefix('(').map(str::trim_start).and_then(|rest| rest.strip_prefix("\"CSRF_TOKEN\""))
+        else {
             continue;
         };
-        let Some(rest) = rest.trim_start().strip_prefix(',').map(str::trim_start).and_then(|rest| rest.strip_prefix('"')) else {
+        let Some(rest) =
+            rest.trim_start().strip_prefix(',').map(str::trim_start).and_then(|rest| rest.strip_prefix('"'))
+        else {
             continue;
         };
         if let Some((token, _)) = rest.split_once('"').filter(|(token, _)| !token.is_empty()) {
@@ -119,9 +134,16 @@ pub fn element(xml: &str, tag: &str) -> Result<Vec<(String, String)>> {
     let mut rest = xml[start..start + end].trim_end_matches('/').trim();
     let mut attributes = Vec::new();
     while !rest.is_empty() {
-        let (name, after) = rest.split_once('=').ok_or_else(|| anyhow!("the BMC's answer's {tag} has an attribute with no value: {xml}"))?;
-        let after = after.trim_start().strip_prefix('"').ok_or_else(|| anyhow!("the BMC's answer's {tag} has an unquoted attribute: {xml}"))?;
-        let (value, after) = after.split_once('"').ok_or_else(|| anyhow!("the BMC's answer's {tag} has an attribute that doesn't end: {xml}"))?;
+        let (name, after) = rest
+            .split_once('=')
+            .ok_or_else(|| anyhow!("the BMC's answer's {tag} has an attribute with no value: {xml}"))?;
+        let after = after
+            .trim_start()
+            .strip_prefix('"')
+            .ok_or_else(|| anyhow!("the BMC's answer's {tag} has an unquoted attribute: {xml}"))?;
+        let (value, after) = after
+            .split_once('"')
+            .ok_or_else(|| anyhow!("the BMC's answer's {tag} has an attribute that doesn't end: {xml}"))?;
         attributes.push((name.trim().to_string(), value.to_string()));
         rest = after.trim_start();
     }
@@ -190,7 +212,9 @@ impl Bmc {
             .filter_map(|cookie| cookie.to_str().ok()?.split(';').next()?.trim().strip_prefix("SID=").map(String::from))
             .find(|sid| !sid.is_empty());
         match sid {
-            Some(sid) if status.is_success() => Ok(Bmc { url: login.url.clone(), sid, token: String::new(), page: format!("{}/", login.url), client }),
+            Some(sid) if status.is_success() => {
+                Ok(Bmc { url: login.url.clone(), sid, token: String::new(), page: format!("{}/", login.url), client })
+            }
             _ => bail!("the BMC refused {}'s login: HTTP {status}, no session", login.user),
         }
     }
@@ -248,7 +272,14 @@ impl Bmc {
     /// `content` as the file `name`, then the page's CSRF token), waiting `within` at most for the whole answer: its
     /// status and its body, a page. Answered with a success, the session's address is then `action`'s, the page's the
     /// browser shows, and its token the answer's, if it gives one.
-    pub async fn submit_file(&mut self, action: &str, field: &str, name: &str, content: &[u8], within: Duration) -> Result<(reqwest::StatusCode, String)> {
+    pub async fn submit_file(
+        &mut self,
+        action: &str,
+        field: &str,
+        name: &str,
+        content: &[u8],
+        within: Duration,
+    ) -> Result<(reqwest::StatusCode, String)> {
         let boundary = format!("----WebKitFormBoundary{}", crate::tls::hex(&random(8)?));
         let url = format!("{}{action}", self.url);
         let answer = self
@@ -293,7 +324,13 @@ impl Bmc {
     /// Signs out as the menu's "Logout" does, at Unix time `at`.
     pub async fn logout(self, at: i64) -> Result<()> {
         let url = format!("{}/cgi/logout.cgi?time_stamp={}", self.url, encode_uri_component(&js_date(at)));
-        let answer = self.client.get(url).header("Cookie", format!("SID={}", self.sid)).header("Referer", &self.page).send().await?;
+        let answer = self
+            .client
+            .get(url)
+            .header("Cookie", format!("SID={}", self.sid))
+            .header("Referer", &self.page)
+            .send()
+            .await?;
         if !answer.status().is_success() {
             bail!("the BMC answered the logout with HTTP {}", answer.status());
         }

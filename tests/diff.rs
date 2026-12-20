@@ -15,9 +15,17 @@ fn a_diff_reads_as_diff_writes_it_and_applies_where_its_header_says() {
     assert_eq!(diff.hunks.len(), 2);
     assert_eq!(
         diff.hunks[0].lines,
-        [Line::Context("one".into()), Line::Removed("two".into()), Line::Added("TWO".into()), Line::Context("three".into())]
+        [
+            Line::Context("one".into()),
+            Line::Removed("two".into()),
+            Line::Added("TWO".into()),
+            Line::Context("three".into())
+        ]
     );
-    assert_eq!(diff.apply(FILE).unwrap(), "one\nTWO\nthree\nfour\nfive\nfive and a half\nfive and three quarters\nsix\nseven\n");
+    assert_eq!(
+        diff.apply(FILE).unwrap(),
+        "one\nTWO\nthree\nfour\nfive\nfive and a half\nfive and three quarters\nsix\nseven\n"
+    );
     assert_eq!(diff.added(), "TWO\nfive and a half\nfive and three quarters\n");
     assert_eq!(diff.carried(), "one\ntwo\nthree\nfive\nsix\n");
 }
@@ -26,7 +34,10 @@ fn a_diff_reads_as_diff_writes_it_and_applies_where_its_header_says() {
 fn a_file_other_than_the_one_the_diff_was_made_against_is_refused() {
     let diff = Diff::parse(DIFF).unwrap();
     let error = format!("{:#}", diff.apply(&FILE.replace("two", "2")).unwrap_err());
-    assert_eq!(error, "dir/file.js: line 2 isn't what the hunk -1,3 +1,3 has there: this isn't the file the diff was made against");
+    assert_eq!(
+        error,
+        "dir/file.js: line 2 isn't what the hunk -1,3 +1,3 has there: this isn't the file the diff was made against"
+    );
     // The same lines a line further down: no offset is looked for.
     let error = format!("{:#}", diff.apply(&format!("zero\n{FILE}")).unwrap_err());
     assert!(error.contains("line 1 isn't what the hunk -1,3 +1,3 has there"), "{error}");
@@ -44,10 +55,22 @@ fn a_hunk_whose_header_puts_it_elsewhere_in_the_result_is_refused() {
 #[test]
 fn what_isnt_a_diff_of_one_file_is_refused() {
     let error = |text: &str| format!("{:#}", Diff::parse(text).unwrap_err());
-    assert_eq!(error(&DIFF.replace("+++ b/dir/file.js", "+++ b/dir/other.js")), "the diff is of a/dir/file.js against b/dir/other.js, not of one file");
-    assert_eq!(error(&DIFF.replace("@@ -1,3 +1,3 @@", "@@ -1,4 +1,3 @@")), "the hunk -1,4 +1,3 has a line that is neither context, removed nor added");
-    assert_eq!(error(&DIFF.replace("@@ -5,2 +5,4 @@", "@@ -5,1 +5,4 @@")), "the hunk -5,1 +5,4 has more lines than its counts");
-    assert_eq!(error(&format!("{DIFF}\\ No newline at end of file\n")), "the diff has a file without a newline at its end, which isn't handled here");
+    assert_eq!(
+        error(&DIFF.replace("+++ b/dir/file.js", "+++ b/dir/other.js")),
+        "the diff is of a/dir/file.js against b/dir/other.js, not of one file"
+    );
+    assert_eq!(
+        error(&DIFF.replace("@@ -1,3 +1,3 @@", "@@ -1,4 +1,3 @@")),
+        "the hunk -1,4 +1,3 has a line that is neither context, removed nor added"
+    );
+    assert_eq!(
+        error(&DIFF.replace("@@ -5,2 +5,4 @@", "@@ -5,1 +5,4 @@")),
+        "the hunk -5,1 +5,4 has more lines than its counts"
+    );
+    assert_eq!(
+        error(&format!("{DIFF}\\ No newline at end of file\n")),
+        "the diff has a file without a newline at its end, which isn't handled here"
+    );
     assert_eq!(error("--- a/x\n+++ b/x\n"), "the diff of x has no hunk");
     assert_eq!(error(DIFF.trim_end()), "the diff doesn't end with a newline");
     assert!(error("not a diff\n").contains("isn't its --- line"));

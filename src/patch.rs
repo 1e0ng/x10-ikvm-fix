@@ -136,13 +136,20 @@ pub fn load(bytes: &[u8], firmware: &Firmware) -> Result<Loaded> {
     let image = if bytes.starts_with(b"PK\x03\x04") {
         let zip_sha256 = sha256(bytes);
         if zip_sha256 == firmware.zip_sha256 {
-            said.push(format!("ok the zip is {}'s, SHA-256 {zip_sha256}, as published at {}", firmware.name, firmware.zip_url));
+            said.push(format!(
+                "ok the zip is {}'s, SHA-256 {zip_sha256}, as published at {}",
+                firmware.name, firmware.zip_url
+            ));
         } else {
             known = false;
-            said.push(format!("NOT OK the zip's SHA-256 is {zip_sha256}, not {}, that of {}", firmware.zip_sha256, firmware.zip_url));
+            said.push(format!(
+                "NOT OK the zip's SHA-256 is {zip_sha256}, not {}, that of {}",
+                firmware.zip_sha256, firmware.zip_url
+            ));
         }
         let entries = crate::zip::entries(bytes)?;
-        let bins: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).filter(|name| name.ends_with(".bin")).collect();
+        let bins: Vec<&str> =
+            entries.iter().map(|entry| entry.name.as_str()).filter(|name| name.ends_with(".bin")).collect();
         let [bin] = bins[..] else {
             bail!("the zip holds {} images (.bin), not one: {bins:?}", bins.len());
         };
@@ -156,7 +163,10 @@ pub fn load(bytes: &[u8], firmware: &Firmware) -> Result<Loaded> {
         said.push(format!("ok the image is {}, {} bytes, SHA-256 {bin_sha256}", firmware.bin_name, image.len()));
     } else {
         known = false;
-        said.push(format!("NOT OK the image's SHA-256 is {bin_sha256}, not {}'s {}: the patch is for that image alone", firmware.bin_name, firmware.bin_sha256));
+        said.push(format!(
+            "NOT OK the image's SHA-256 is {bin_sha256}, not {}'s {}: the patch is for that image alone",
+            firmware.bin_name, firmware.bin_sha256
+        ));
     }
     Ok(Loaded { image, known, said })
 }
@@ -183,7 +193,11 @@ pub fn originals(image: &Image, firmware: &Firmware) -> Result<Vec<String>> {
 /// Each file the patch changes, by its path, as the patch makes it from `image`'s own: an error unless each is
 /// `firmware`'s original and comes out as the patch's ([`Patch::apply`]).
 pub fn patched_files(image: &Image, firmware: &Firmware) -> Result<BTreeMap<String, Vec<u8>>> {
-    firmware.patches.iter().map(|patch| Ok((patch.path.to_string(), patch.apply(&image.web.read(patch.path)?)?))).collect()
+    firmware
+        .patches
+        .iter()
+        .map(|patch| Ok((patch.path.to_string(), patch.apply(&image.web.read(patch.path)?)?)))
+        .collect()
 }
 
 /// The key table the patch adds to the keyboard script, read from its diff's added lines, checked against the keymap of
@@ -195,7 +209,8 @@ pub fn key_table(image: &Image, firmware: &Firmware) -> Result<String> {
         .find(|patch| patch.path == firmware.keyboard)
         .ok_or_else(|| anyhow!("the patch has no {}", firmware.keyboard))?;
     let table = keys::table(&keyboard.parsed()?.added())?;
-    let keymap = keys::keymap(&String::from_utf8(image.web.read(firmware.keymap)?).context("the image's keymap script")?)?;
+    let keymap =
+        keys::keymap(&String::from_utf8(image.web.read(firmware.keymap)?).context("the image's keymap script")?)?;
     keys::check(&table, &keymap)
 }
 
@@ -250,9 +265,16 @@ pub struct Built {
 pub fn build(original: &[u8], firmware: &Firmware) -> Result<Built> {
     let mut report = format!("{}{BUILT_BY} {}\n\n", firmware.name, env!("CARGO_PKG_VERSION"));
     let image = Image::parse(original).context("the original image")?;
-    report.push_str(&format!("The original: {}, {} bytes, SHA-256 {}\n", firmware.bin_name, original.len(), sha256(original)));
+    report.push_str(&format!(
+        "The original: {}, {} bytes, SHA-256 {}\n",
+        firmware.bin_name,
+        original.len(),
+        sha256(original)
+    ));
     report.push_str(&format!("from the zip published at {}, SHA-256 {}\n\n", firmware.zip_url, firmware.zip_sha256));
-    report.push_str("Its layout, every image's CRC-32 checked, the partitions as its kernel's own MTD table gives them:\n");
+    report.push_str(
+        "Its layout, every image's CRC-32 checked, the partitions as its kernel's own MTD table gives them:\n",
+    );
     for line in image.map() {
         report.push_str(&format!("  {line}\n"));
     }
@@ -267,7 +289,10 @@ pub fn build(original: &[u8], firmware: &Firmware) -> Result<Built> {
     let (same, _) = image.rebuild(&BTreeMap::new())?;
     if same != original {
         let first = differing(original, &same, 1);
-        bail!("a repack with no change isn't the same bytes: it differs at {}", first.iter().map(said).collect::<Vec<_>>().join(", "));
+        bail!(
+            "a repack with no change isn't the same bytes: it differs at {}",
+            first.iter().map(said).collect::<Vec<_>>().join(", ")
+        );
     }
     report.push_str(&format!("A repack with no change: the same {} bytes, SHA-256 {}.\n\n", same.len(), sha256(&same)));
 
@@ -282,7 +307,11 @@ pub fn build(original: &[u8], firmware: &Firmware) -> Result<Built> {
     report.push_str(&format!("The files changed in the web filesystem, /web on the BMC, each 4 KiB page compressed alone with zlib at level {level}:\n"));
     for patch in firmware.patches {
         let read = after.web.read(patch.path)?;
-        ensure!(read == replacements[patch.path], "{} reads back from the patched image other than written", patch.path);
+        ensure!(
+            read == replacements[patch.path],
+            "{} reads back from the patched image other than written",
+            patch.path
+        );
         let before = image.web.read(patch.path)?;
         report.push_str(&format!(
             "  {}: {} bytes, SHA-256 {} -> {} bytes, SHA-256 {}: {}\n",
@@ -332,7 +361,11 @@ pub fn build(original: &[u8], firmware: &Firmware) -> Result<Built> {
         };
         report.push_str(&format!("  {} ({} bytes): {area}\n", said(range), range.len()));
     }
-    ensure!(outside.is_empty(), "the patched image differs outside the web filesystem's partition and its index entry: {}", outside.join(", "));
+    ensure!(
+        outside.is_empty(),
+        "the patched image differs outside the web filesystem's partition and its index entry: {}",
+        outside.join(", ")
+    );
 
     report.push_str(&format!(
         "\nNo byte differs outside {} (the web filesystem's partition, its cramfs and ATEN's footer) and {} (the index from its entry for out_webfs_img.bin): each stretch outside them, the same in both:\n",
@@ -340,8 +373,17 @@ pub fn build(original: &[u8], firmware: &Firmware) -> Result<Built> {
         said(&areas[1])
     ));
     for stretch in outside_of(&areas, original.len()) {
-        ensure!(original[stretch.clone()] == rebuilt[stretch.clone()], "the patched image differs in {}", said(&stretch));
-        report.push_str(&format!("  {} ({} bytes): SHA-256 {}\n", said(&stretch), stretch.len(), sha256(&original[stretch.clone()])));
+        ensure!(
+            original[stretch.clone()] == rebuilt[stretch.clone()],
+            "the patched image differs in {}",
+            said(&stretch)
+        );
+        report.push_str(&format!(
+            "  {} ({} bytes): SHA-256 {}\n",
+            said(&stretch),
+            stretch.len(),
+            sha256(&original[stretch.clone()])
+        ));
     }
     let summary = format!(
         "ok the patched image: {} bytes, SHA-256 {}; {} byte range(s) differ, all inside {} and {}\n",

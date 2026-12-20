@@ -16,7 +16,8 @@ fn check_says_what_the_image_holds_and_compares_what_the_bmc_serves() {
     let served = dir.path().join("served");
     std::fs::create_dir_all(served.join("novnc/include")).unwrap();
     std::fs::write(served.join("novnc/include/keyboard.js"), testing::KEYBOARD).unwrap();
-    std::fs::write(served.join("man_ikvm_html5_bootstrap.html"), testing::PAGE.replace("$(SID)", "a-session-value")).unwrap();
+    std::fs::write(served.join("man_ikvm_html5_bootstrap.html"), testing::PAGE.replace("$(SID)", "a-session-value"))
+        .unwrap();
     std::fs::write(served.join("login.cgi.html"), "<html></html>").unwrap();
     let extract = dir.path().join("originals");
 
@@ -63,7 +64,10 @@ fn check_says_another_firmware_isnt_the_patchs_and_reads_it_all_the_same() {
     let (ok, said) = check(&file, None, None, &firmware).unwrap();
     assert!(!ok);
     assert!(said.starts_with("NOT OK the image's SHA-256 is "), "{said}");
-    assert!(said.contains("ok a repack with no change is the same 33554432 bytes"), "a byte after U-Boot's image, outside every CRC");
+    assert!(
+        said.contains("ok a repack with no change is the same 33554432 bytes"),
+        "a byte after U-Boot's image, outside every CRC"
+    );
 }
 
 #[test]
@@ -93,6 +97,9 @@ fn build_writes_the_patched_image_and_its_report_and_refuses_another_firmware() 
     let elsewhere = dir.path().join("elsewhere");
     let (built, said) = build(&other, &elsewhere, &firmware).unwrap();
     assert!(!built);
-    assert!(said.contains("NOT OK nothing built: the patch is for a test firmware laid out as 3.90, TEST.bin, alone"), "{said}");
+    assert!(
+        said.contains("NOT OK nothing built: the patch is for a test firmware laid out as 3.90, TEST.bin, alone"),
+        "{said}"
+    );
     assert!(!elsewhere.exists(), "nothing written");
 }

@@ -102,7 +102,9 @@ pub fn script(patch: &Patch, patched: &[u8], served: &[u8]) -> Passed {
     if sha == patch.original {
         Passed::Patched { bytes: patched.to_vec(), said: format!("patched: the BMC's was 3.90's, SHA-256 {sha}") }
     } else {
-        Passed::Original { said: format!("NOT patched, passed through as served: its SHA-256 is {sha}, not 3.90's {}", patch.original) }
+        Passed::Original {
+            said: format!("NOT patched, passed through as served: its SHA-256 is {sha}, not 3.90's {}", patch.original),
+        }
     }
 }
 
@@ -124,9 +126,14 @@ pub fn page(patch: &Patch, template: &str, patched: &str, served: &[u8]) -> Pass
 /// [`page`]'s work: the page edited, how many tags the CGI filled in, and how many hunks the diff has.
 fn edited(patch: &Patch, template: &str, patched: &str, served: &[u8]) -> Result<(Vec<u8>, usize, usize)> {
     let served = std::str::from_utf8(served).context("the page isn't UTF-8")?;
-    let tags = served::fills(template, served).ok_or_else(|| anyhow!("the page isn't 3.90's {} with its tags filled in", patch.path))?;
+    let tags = served::fills(template, served)
+        .ok_or_else(|| anyhow!("the page isn't 3.90's {} with its tags filled in", patch.path))?;
     let diff = patch.parsed()?;
     let page = diff.apply(served).context("applying the diff to the page as served")?;
-    ensure!(served::fills(patched, &page).is_some(), "the page, edited, isn't the patch's {} with its tags filled in", patch.path);
+    ensure!(
+        served::fills(patched, &page).is_some(),
+        "the page, edited, isn't the patch's {} with its tags filled in",
+        patch.path
+    );
     Ok((page.into_bytes(), tags, diff.hunks.len()))
 }

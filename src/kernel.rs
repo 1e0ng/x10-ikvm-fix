@@ -53,7 +53,11 @@ pub fn uimage(bytes: &[u8]) -> Result<UImage> {
     let mut header = bytes[..HEADER].to_vec();
     header[4..8].fill(0);
     let header_crc = crate::crc32(&header);
-    ensure!(header_crc == be32(bytes, 4), "the uImage's header has the CRC-32 {header_crc:08x}, not the {:08x} it gives", be32(bytes, 4));
+    ensure!(
+        header_crc == be32(bytes, 4),
+        "the uImage's header has the CRC-32 {header_crc:08x}, not the {:08x} it gives",
+        be32(bytes, 4)
+    );
     let image = UImage {
         time: be32(bytes, 8),
         size: be32(bytes, 12),
@@ -66,9 +70,15 @@ pub fn uimage(bytes: &[u8]) -> Result<UImage> {
         compression: bytes[31],
         name: String::from_utf8_lossy(&bytes[32..64]).trim_end_matches('\0').to_string(),
     };
-    let data = bytes.get(HEADER..HEADER + image.size as usize).ok_or_else(|| anyhow!("the uImage's data, {} bytes, runs past the kernel's end", image.size))?;
+    let data = bytes
+        .get(HEADER..HEADER + image.size as usize)
+        .ok_or_else(|| anyhow!("the uImage's data, {} bytes, runs past the kernel's end", image.size))?;
     let data_crc = crate::crc32(data);
-    ensure!(data_crc == image.data_crc, "the uImage's data has the CRC-32 {data_crc:08x}, not the {:08x} its header gives", image.data_crc);
+    ensure!(
+        data_crc == image.data_crc,
+        "the uImage's data has the CRC-32 {data_crc:08x}, not the {:08x} its header gives",
+        image.data_crc
+    );
     Ok(image)
 }
 
@@ -100,7 +110,9 @@ pub fn decompressed(bytes: &[u8]) -> Result<(UImage, Vec<u8>)> {
     let header = uimage(bytes)?;
     ensure!(header.compression == 1, "the uImage is compressed by U-Boot's method {}, not gzip", header.compression);
     let mut image = Vec::new();
-    flate2::read::GzDecoder::new(&bytes[HEADER..HEADER + header.size as usize]).read_to_end(&mut image).context("gunzipping the kernel")?;
+    flate2::read::GzDecoder::new(&bytes[HEADER..HEADER + header.size as usize])
+        .read_to_end(&mut image)
+        .context("gunzipping the kernel")?;
     Ok((header, image))
 }
 

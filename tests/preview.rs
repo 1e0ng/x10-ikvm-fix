@@ -24,8 +24,8 @@ use x10_ikvm_fix::image::Image;
 use x10_ikvm_fix::live::{Kind, Prepared, prepare};
 use x10_ikvm_fix::patch::{X10_390, load};
 use x10_ikvm_fix::preview::{
-    LONGEST, Log, Upstream, answer_head, browser_case, for_plain_http, handshake, is_websocket, logged, parse_for, proxy_origin, rebased, serve, to_bmc,
-    to_browser,
+    LONGEST, Log, Upstream, answer_head, browser_case, for_plain_http, handshake, is_websocket, logged, parse_for,
+    proxy_origin, rebased, serve, to_bmc, to_browser,
 };
 use x10_ikvm_fix::time::{clock, js_date, now};
 use x10_ikvm_fix::tls::Trust;
@@ -52,7 +52,10 @@ fn by_name(map: &HeaderMap) -> BTreeMap<String, Vec<String>> {
 }
 
 fn expected(pairs: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
-    pairs.iter().map(|(name, values)| (name.to_string(), values.iter().map(|value| value.to_string()).collect())).collect()
+    pairs
+        .iter()
+        .map(|(name, values)| (name.to_string(), values.iter().map(|value| value.to_string()).collect()))
+        .collect()
 }
 
 #[test]
@@ -88,9 +91,17 @@ fn the_browsers_request_reaches_the_bmc_as_its_own_pages_would_send_it() {
         ("range", &["bytes=0-99"]),
     ];
     assert_eq!(by_name(&to_bmc(&browser, PROXY, BMC, false).unwrap()), expected(&[kept, whole].concat()));
-    assert_eq!(by_name(&to_bmc(&browser, PROXY, BMC, true).unwrap()), expected(kept), "a file to be checked, asked for whole and unzipped");
+    assert_eq!(
+        by_name(&to_bmc(&browser, PROXY, BMC, true).unwrap()),
+        expected(kept),
+        "a file to be checked, asked for whole and unzipped"
+    );
 
-    let elsewhere = headers(&[("host", "127.0.0.1:8080"), ("origin", "http://127.0.0.1:80800"), ("referer", "https://example.com/")]);
+    let elsewhere = headers(&[
+        ("host", "127.0.0.1:8080"),
+        ("origin", "http://127.0.0.1:80800"),
+        ("referer", "https://example.com/"),
+    ]);
     assert_eq!(
         by_name(&to_bmc(&elsewhere, PROXY, BMC, false).unwrap()),
         expected(&[("origin", &["http://127.0.0.1:80800"]), ("referer", &["https://example.com/"])]),
@@ -173,7 +184,8 @@ fn a_websockets_handshake_reaches_the_bmc_as_a_browser_writes_it() {
         ("origin", PROXY),
         ("cookie", "SID=a-session"),
     ]);
-    let sent = String::from_utf8(handshake("/", "bmc.example.com", &to_bmc(&browser, PROXY, BMC, false).unwrap())).unwrap();
+    let sent =
+        String::from_utf8(handshake("/", "bmc.example.com", &to_bmc(&browser, PROXY, BMC, false).unwrap())).unwrap();
     let lines: Vec<&str> = sent.split("\r\n").collect();
     assert_eq!(lines[..2], ["GET / HTTP/1.1", "Host: bmc.example.com"], "{sent}");
     assert_eq!(lines[lines.len() - 2..], ["", ""], "a blank line ends it: {sent}");
@@ -199,14 +211,21 @@ fn the_bmcs_answer_to_a_handshake_is_read_up_to_its_blank_line() {
     assert_eq!(status, StatusCode::SWITCHING_PROTOCOLS);
     assert_eq!(
         by_name(&answered),
-        expected(&[("upgrade", &["websocket"]), ("connection", &["Upgrade"]), ("sec-websocket-accept", &["s3pPLMBiTxaQ9kYGzzhZRbK+xOo="])])
+        expected(&[
+            ("upgrade", &["websocket"]),
+            ("connection", &["Upgrade"]),
+            ("sec-websocket-accept", &["s3pPLMBiTxaQ9kYGzzhZRbK+xOo="])
+        ])
     );
     let (status, answered) = answer_head(b"HTTP/1.0 200 OK\r\nContent-Type:text/html\r\n\r\n").unwrap();
     assert_eq!((status, answered["content-type"].to_str().unwrap()), (StatusCode::OK, "text/html"));
     for (head, said) in [
         (&b"RFB 003.008\n"[..], "the BMC's answer starts \"RFB 003.008\", no HTTP status line"),
         (b"HTTP/1.1 abc Nope\r\n\r\n", "the BMC's answer starts \"HTTP/1.1 abc Nope\", no HTTP status line"),
-        (b"HTTP/1.1 101 Switching Protocols\r\nUpgrade websocket\r\n\r\n", "the BMC's answer has a header line with no colon"),
+        (
+            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade websocket\r\n\r\n",
+            "the BMC's answer has a header line with no colon",
+        ),
     ] {
         assert_eq!(format!("{:#}", answer_head(head).unwrap_err()), said);
     }
@@ -233,10 +252,18 @@ fn the_bmcs_answer_reaches_the_browser_as_plain_http_keeps_it() {
         ("set-cookie", &["SID=; expires=Thu, 01 Jan 1970 00:00:00 GMT", "SID=a-session; path=/; HttpOnly"]),
         ("content-type", &["application/javascript"]),
     ];
-    let of_its_bytes: &[(&str, &[&str])] = &[("etag", &["\"1-2-3\""]), ("last-modified", &["Fri, 17 Jul 2020 00:00:00 GMT"])];
+    let of_its_bytes: &[(&str, &[&str])] =
+        &[("etag", &["\"1-2-3\""]), ("last-modified", &["Fri, 17 Jul 2020 00:00:00 GMT"])];
     let no_store: &[(&str, &[&str])] = &[("cache-control", &["no-store"])];
-    assert_eq!(by_name(&to_browser(&bmc, PROXY, BMC, false, false).unwrap()), expected(&[common, of_its_bytes].concat()));
-    assert_eq!(by_name(&to_browser(&bmc, PROXY, BMC, false, true).unwrap()), expected(&[common, no_store].concat()), "a file the patch replaced");
+    assert_eq!(
+        by_name(&to_browser(&bmc, PROXY, BMC, false, false).unwrap()),
+        expected(&[common, of_its_bytes].concat())
+    );
+    assert_eq!(
+        by_name(&to_browser(&bmc, PROXY, BMC, false, true).unwrap()),
+        expected(&[common, no_store].concat()),
+        "a file the patch replaced"
+    );
 
     for (location, said) in [
         ("https://bmc.example.com:443/cgi/logout.cgi", "http://127.0.0.1:8080/cgi/logout.cgi"),
@@ -296,8 +323,14 @@ fn the_log_names_a_request_by_its_path_and_its_page_alone() {
         logged(&Method::GET, "/cgi/url_redirect.cgi", Some("url_name=man_ikvm_html5_bootstrap")),
         "GET /cgi/url_redirect.cgi?url_name=man_ikvm_html5_bootstrap"
     );
-    assert_eq!(logged(&Method::GET, "/cgi/logout.cgi", Some("time_stamp=Mon%20Dec%2014%202026")), "GET /cgi/logout.cgi?…");
-    assert_eq!(logged(&Method::GET, "/cgi/url_redirect.cgi", Some("url_name=x%22y&SID=a-session")), "GET /cgi/url_redirect.cgi?…");
+    assert_eq!(
+        logged(&Method::GET, "/cgi/logout.cgi", Some("time_stamp=Mon%20Dec%2014%202026")),
+        "GET /cgi/logout.cgi?…"
+    );
+    assert_eq!(
+        logged(&Method::GET, "/cgi/url_redirect.cgi", Some("url_name=x%22y&SID=a-session")),
+        "GET /cgi/url_redirect.cgi?…"
+    );
     assert_eq!(logged(&Method::POST, "/cgi/login.cgi", None), "POST /cgi/login.cgi");
     assert_eq!(logged(&Method::GET, "/", Some("")), "GET /");
     assert_eq!(clock(1_796_799_845), "07:04:05", "9 Dec 2026, in UTC");
@@ -346,13 +379,19 @@ struct StandIn {
 impl StandIn {
     fn seen(&self, request: &str) -> HeaderMap {
         let seen = self.seen.lock().unwrap();
-        seen.iter().find(|(said, _, _)| said == request).map(|(_, headers, _)| headers.clone()).unwrap_or_else(|| panic!("{request} never reached the BMC"))
+        seen.iter()
+            .find(|(said, _, _)| said == request)
+            .map(|(_, headers, _)| headers.clone())
+            .unwrap_or_else(|| panic!("{request} never reached the BMC"))
     }
 }
 
 async fn stand_in() -> Arc<StandIn> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let bmc = Arc::new(StandIn { origin: format!("http://{}", listener.local_addr().unwrap()), seen: Mutex::new(Vec::new()) });
+    let bmc = Arc::new(StandIn {
+        origin: format!("http://{}", listener.local_addr().unwrap()),
+        seen: Mutex::new(Vec::new()),
+    });
     let app = Router::new().fallback(as_the_bmc).with_state(bmc.clone());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     bmc
@@ -387,7 +426,15 @@ async fn as_the_bmc(State(bmc): State<Arc<StandIn>>, mut request: axum::extract:
                 socket.write_all(&buffer[..read]).await.unwrap();
             }
         });
-        return answer(101, &[("upgrade", "websocket"), ("connection", "Upgrade"), ("sec-websocket-accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")], Body::empty());
+        return answer(
+            101,
+            &[
+                ("upgrade", "websocket"),
+                ("connection", "Upgrade"),
+                ("sec-websocket-accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+            ],
+            Body::empty(),
+        );
     }
     let body = axum::body::to_bytes(request.into_body(), 1 << 20).await.unwrap();
     bmc.seen.lock().unwrap().push((said.clone(), headers, body));
@@ -397,7 +444,9 @@ async fn as_the_bmc(State(bmc): State<Arc<StandIn>>, mut request: axum::extract:
         ("GET /novnc/include/keyboard.js", _) => {
             answer(200, &[("content-type", "application/javascript"), ("etag", "\"1-2-3\""), hsts], testing::KEYBOARD)
         }
-        ("GET /novnc/include/nav_ui.js", _) => answer(200, &[("content-type", "application/javascript"), ("etag", "\"4-5-6\"")], "var nav;\n"),
+        ("GET /novnc/include/nav_ui.js", _) => {
+            answer(200, &[("content-type", "application/javascript"), ("etag", "\"4-5-6\"")], "var nav;\n")
+        }
         ("GET /cgi/url_redirect.cgi", "url_name=man_ikvm_html5_bootstrap") => {
             answer(200, &[("content-type", "text/html"), hsts], as_served(testing::PAGE))
         }
@@ -443,7 +492,10 @@ async fn websocket(at: SocketAddr, key: &str, more: &str) -> (TcpStream, String)
     let mut head = Vec::new();
     let mut byte = [0; 1];
     while !head.ends_with(b"\r\n\r\n") {
-        tokio::time::timeout(Duration::from_secs(30), stream.read_exact(&mut byte)).await.expect("the answer's head in time").unwrap();
+        tokio::time::timeout(Duration::from_secs(30), stream.read_exact(&mut byte))
+            .await
+            .expect("the answer's head in time")
+            .unwrap();
         head.push(byte[0]);
     }
     (stream, String::from_utf8(head).unwrap())
@@ -468,7 +520,13 @@ async fn through_the_proxy_the_bmc_answers_with_the_patch_as_plain_http_wants_an
     let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().build().unwrap();
 
     // The script the patch changes: asked of the BMC whole, then the patch's, as the BMC's is 3.90's.
-    let got = client.get(format!("{proxy}/novnc/include/keyboard.js")).header("accept-encoding", "gzip").header("if-none-match", "\"1-2-3\"").send().await.unwrap();
+    let got = client
+        .get(format!("{proxy}/novnc/include/keyboard.js"))
+        .header("accept-encoding", "gzip")
+        .header("if-none-match", "\"1-2-3\"")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(got.status(), StatusCode::OK);
     assert_eq!(by_name(got.headers()).get("cache-control"), Some(&vec!["no-store".to_string()]));
     assert!(!got.headers().contains_key("etag") && !got.headers().contains_key("strict-transport-security"));
@@ -478,13 +536,15 @@ async fn through_the_proxy_the_bmc_answers_with_the_patch_as_plain_http_wants_an
     assert_eq!(asked["host"], at_host(&bmc.origin));
 
     // A script the patch leaves: as the BMC served it, asked as the browser asked.
-    let got = client.get(format!("{proxy}/novnc/include/nav_ui.js")).header("accept-encoding", "gzip").send().await.unwrap();
+    let got =
+        client.get(format!("{proxy}/novnc/include/nav_ui.js")).header("accept-encoding", "gzip").send().await.unwrap();
     assert_eq!(got.headers()["etag"], "\"4-5-6\"");
     assert_eq!(got.bytes().await.unwrap(), "var nav;\n");
     assert_eq!(bmc.seen("GET /novnc/include/nav_ui.js")["accept-encoding"], "gzip");
 
     // The iKVM page: the BMC's, its session's value and CSRF token kept, the diff applied.
-    let got = client.get(format!("{proxy}/cgi/url_redirect.cgi?url_name=man_ikvm_html5_bootstrap")).send().await.unwrap();
+    let got =
+        client.get(format!("{proxy}/cgi/url_redirect.cgi?url_name=man_ikvm_html5_bootstrap")).send().await.unwrap();
     let page = got.text().await.unwrap();
     assert_eq!(page, as_served(testing::PAGE_PATCHED));
     assert!(page.contains("value=\"c2Vzc2lvbi12YWx1ZQ==\"") && page.contains("\"a-csrf-token\""));
@@ -502,10 +562,16 @@ async fn through_the_proxy_the_bmc_answers_with_the_patch_as_plain_http_wants_an
     assert_eq!(got.status(), StatusCode::FOUND);
     let answered = by_name(got.headers());
     assert_eq!(answered["location"], [format!("{proxy}/cgi/url_redirect.cgi?url_name=mainmenu")]);
-    assert_eq!(answered["set-cookie"], ["SID=; expires=Thu, 01 Jan 1970 00:00:00 GMT", "SID=a-session; path=/; HttpOnly"]);
+    assert_eq!(
+        answered["set-cookie"],
+        ["SID=; expires=Thu, 01 Jan 1970 00:00:00 GMT", "SID=a-session; path=/; HttpOnly"]
+    );
     assert!(!answered.contains_key("strict-transport-security"));
     let asked = bmc.seen("POST /cgi/login.cgi");
-    assert_eq!((asked["origin"].to_str().unwrap(), asked["referer"].to_str().unwrap()), (bmc.origin.as_str(), format!("{}/", bmc.origin).as_str()));
+    assert_eq!(
+        (asked["origin"].to_str().unwrap(), asked["referer"].to_str().unwrap()),
+        (bmc.origin.as_str(), format!("{}/", bmc.origin).as_str())
+    );
     let body = bmc.seen.lock().unwrap().iter().find(|(said, _, _)| said == "POST /cgi/login.cgi").unwrap().2.clone();
     assert_eq!(body, "name=ADMIN&pwd=a-password");
 
@@ -519,24 +585,44 @@ async fn through_the_proxy_the_bmc_answers_with_the_patch_as_plain_http_wants_an
     assert_eq!(&echoed, b"RFB 003.008\n");
     socket.shutdown().await.unwrap();
     let mut rest = Vec::new();
-    tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut rest)).await.expect("the proxy closes the browser's side").unwrap();
+    tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut rest))
+        .await
+        .expect("the proxy closes the browser's side")
+        .unwrap();
     assert!(rest.is_empty());
     let asked = bmc.seen("GET /");
     assert_eq!((asked["upgrade"].to_str().unwrap(), asked["connection"].to_str().unwrap()), ("websocket", "Upgrade"));
-    assert_eq!((asked["origin"].to_str().unwrap(), asked["host"].to_str().unwrap()), (bmc.origin.as_str(), at_host(&bmc.origin)));
+    assert_eq!(
+        (asked["origin"].to_str().unwrap(), asked["host"].to_str().unwrap()),
+        (bmc.origin.as_str(), at_host(&bmc.origin))
+    );
     assert_eq!(asked["sec-websocket-protocol"], "binary");
     let closed = line_with(&lines, "the WebSocket / closed after").await;
     assert!(closed.ends_with("12 bytes to the BMC, 12 to the browser"), "{closed}");
 
     // A line for each request, what was done said, no cookie, password nor session's value in any.
     let lines = lines.lock().unwrap().clone();
-    let said = |start: &str| lines.iter().find(|line| line[9..].starts_with(start)).unwrap_or_else(|| panic!("no {start:?} in {lines:#?}")).clone();
+    let said = |start: &str| {
+        lines
+            .iter()
+            .find(|line| line[9..].starts_with(start))
+            .unwrap_or_else(|| panic!("no {start:?} in {lines:#?}"))
+            .clone()
+    };
     let script = said("GET /novnc/include/keyboard.js 200: ");
-    assert!(script.ends_with(&format!("patched: the BMC's was 3.90's, SHA-256 {}", sha256(testing::KEYBOARD.as_bytes()))), "{script}");
+    assert!(
+        script.ends_with(&format!("patched: the BMC's was 3.90's, SHA-256 {}", sha256(testing::KEYBOARD.as_bytes()))),
+        "{script}"
+    );
     assert_eq!(&said("GET /novnc/include/nav_ui.js 200")[9..], "GET /novnc/include/nav_ui.js 200");
-    assert!(said("GET /cgi/url_redirect.cgi?url_name=man_ikvm_html5_bootstrap 200: ").contains(": patched in flight: "));
+    assert!(
+        said("GET /cgi/url_redirect.cgi?url_name=man_ikvm_html5_bootstrap 200: ").contains(": patched in flight: ")
+    );
     assert_eq!(&said("POST /cgi/login.cgi")[9..], "POST /cgi/login.cgi 302");
-    assert!(said("GET / 101: ").ends_with("the console's WebSocket, passed through to the BMC's, plain, on a connection of its own"));
+    assert!(
+        said("GET / 101: ")
+            .ends_with("the console's WebSocket, passed through to the BMC's, plain, on a connection of its own")
+    );
     for secret in ["a-session", "a-password", "c2Vzc2lvbi12YWx1ZQ==", "a-csrf-token"] {
         assert!(lines.iter().all(|line| !line.contains(secret)), "{secret} in {lines:#?}");
     }
@@ -567,7 +653,12 @@ async fn an_answer_with_a_folded_header_passes_as_a_browser_takes_it() {
         socket.write_all(answer.as_bytes()).await.unwrap();
     });
     let (at, _) = proxy(Upstream::at(&origin).unwrap(), prepared()).await;
-    let got = reqwest::Client::new().post(format!("http://{at}/cgi/ipmi.cgi")).body("UID_SUPPORT.XML=(0,0)&time_stamp=x").send().await.unwrap();
+    let got = reqwest::Client::new()
+        .post(format!("http://{at}/cgi/ipmi.cgi"))
+        .body("UID_SUPPORT.XML=(0,0)&time_stamp=x")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(got.status(), StatusCode::OK);
     let kind = got.headers()["content-type"].to_str().unwrap().to_string();
     assert!(kind.starts_with("application/xml ") && kind.trim_end().ends_with("Content-Length: 54"), "{kind}");
@@ -587,7 +678,9 @@ async fn a_bmc_that_doesnt_answer_is_a_bad_gateway_said_and_the_proxy_stops_at_i
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (_, log) = collected();
     let started = Instant::now();
-    serve(listener, Upstream::at("http://127.0.0.1:1").unwrap(), prepared(), started + Duration::from_millis(200), log).await.unwrap();
+    serve(listener, Upstream::at("http://127.0.0.1:1").unwrap(), prepared(), started + Duration::from_millis(200), log)
+        .await
+        .unwrap();
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
@@ -596,13 +689,20 @@ async fn a_bmc_that_doesnt_answer_is_a_bad_gateway_said_and_the_proxy_stops_at_i
 
 /// The `Sec-WebSocket-Accept` a server answers `key` with (RFC 6455, 4.2.2).
 fn accept(key: &str) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
+    let digest = ring::digest::digest(
+        &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
+        format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
+    );
     base64::engine::general_purpose::STANDARD.encode(digest.as_ref())
 }
 
 /// A setting of the test against a real BMC, from the environment.
 fn setting(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("{name} isn't set: the test against a real BMC takes BMC_URL, BMC_USER, BMC_PASSWORD and BMC_FIRMWARE_ZIP"))
+    std::env::var(name).unwrap_or_else(|_| {
+        panic!(
+            "{name} isn't set: the test against a real BMC takes BMC_URL, BMC_USER, BMC_PASSWORD and BMC_FIRMWARE_ZIP"
+        )
+    })
 }
 
 /// The proxy on 127.0.0.1 in front of a real BMC running stock 3.90, the patch made from Supermicro's zip on the way:
@@ -644,14 +744,28 @@ async fn the_real_bmc_through_the_preview() {
     }
     assert_eq!(got.status(), StatusCode::OK, "{}", last(&lines));
     let page = got.text().await.unwrap();
-    assert!(page.to_ascii_lowercase().contains("login"), "the login page, {} bytes, says nothing of a login", page.len());
+    assert!(
+        page.to_ascii_lowercase().contains("login"),
+        "the login page, {} bytes, says nothing of a login",
+        page.len()
+    );
 
     // Signed in as the login page signs in: a cookie a browser keeps from plain HTTP.
-    let got = client.post(format!("{proxy}/cgi/login.cgi")).header("referer", format!("{proxy}/")).header("origin", &proxy).form(&form).send().await.unwrap();
+    let got = client
+        .post(format!("{proxy}/cgi/login.cgi"))
+        .header("referer", format!("{proxy}/"))
+        .header("origin", &proxy)
+        .form(&form)
+        .send()
+        .await
+        .unwrap();
     assert!(got.status().is_success(), "{}", last(&lines));
-    let cookies: Vec<String> = got.headers().get_all("set-cookie").iter().map(|cookie| cookie.to_str().unwrap().to_string()).collect();
+    let cookies: Vec<String> =
+        got.headers().get_all("set-cookie").iter().map(|cookie| cookie.to_str().unwrap().to_string()).collect();
     assert!(
-        cookies.iter().all(|cookie| cookie.split(';').skip(1).all(|attribute| !attribute.trim().eq_ignore_ascii_case("secure"))),
+        cookies
+            .iter()
+            .all(|cookie| cookie.split(';').skip(1).all(|attribute| !attribute.trim().eq_ignore_ascii_case("secure"))),
         "a Secure cookie reached the browser over plain HTTP"
     );
     let sid = cookies
@@ -717,7 +831,10 @@ async fn the_real_bmc_through_the_preview() {
     let (mut socket, head) = websocket(at, &key, &format!("{safari}Cookie: {cookie}\r\n")).await;
     if !head.starts_with("HTTP/1.1 101 ") {
         failed.push(format!("the WebSocket: {}: {}", head.lines().next().unwrap_or_default(), last(&lines)));
-    } else if !head.to_ascii_lowercase().contains(&format!("sec-websocket-accept: {}\r\n", accept(&key).to_ascii_lowercase())) {
+    } else if !head
+        .to_ascii_lowercase()
+        .contains(&format!("sec-websocket-accept: {}\r\n", accept(&key).to_ascii_lowercase()))
+    {
         failed.push("the WebSocket's accept isn't its key's".into());
     } else {
         let mut frame = [0; 2];
@@ -727,7 +844,10 @@ async fn the_real_bmc_through_the_preview() {
                 socket.read_exact(&mut greeting).await.unwrap();
                 println!("the BMC's first frame: {:?}", String::from_utf8_lossy(&greeting));
                 if !greeting.starts_with(b"RFB ") {
-                    failed.push(format!("the WebSocket's first frame isn't an RFB greeting: {:?}", String::from_utf8_lossy(&greeting)));
+                    failed.push(format!(
+                        "the WebSocket's first frame isn't an RFB greeting: {:?}",
+                        String::from_utf8_lossy(&greeting)
+                    ));
                 }
             }
             Ok(Ok(_)) => failed.push(format!("the WebSocket's first frame isn't an unmasked binary one: {frame:02x?}")),
@@ -736,7 +856,10 @@ async fn the_real_bmc_through_the_preview() {
         }
         // A close frame, status 1000, masked as a client's are.
         let mask = [0x37, 0xfa, 0x21, 0x3d];
-        socket.write_all(&[0x88, 0x82, mask[0], mask[1], mask[2], mask[3], 0x03 ^ mask[0], 0xe8 ^ mask[1]]).await.unwrap();
+        socket
+            .write_all(&[0x88, 0x82, mask[0], mask[1], mask[2], mask[3], 0x03 ^ mask[0], 0xe8 ^ mask[1]])
+            .await
+            .unwrap();
         let mut rest = Vec::new();
         let _ = tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut rest)).await;
     }

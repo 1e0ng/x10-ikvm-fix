@@ -54,9 +54,12 @@ pub fn entries(zip: &[u8]) -> Result<Vec<Entry>> {
         ensure!(u32_at(zip, at)? == CENTRAL, "the zip's central directory has no entry at {at}");
         let name_len = usize::from(u16_at(zip, at + 28)?);
         let rest = usize::from(u16_at(zip, at + 30)?) + usize::from(u16_at(zip, at + 32)?);
-        let name = zip.get(at + 46..at + 46 + name_len).ok_or_else(|| anyhow!("the zip ends inside an entry's name, at {at}"))?;
+        let name = zip
+            .get(at + 46..at + 46 + name_len)
+            .ok_or_else(|| anyhow!("the zip ends inside an entry's name, at {at}"))?;
         entries.push(Entry {
-            name: String::from_utf8(name.to_vec()).with_context(|| format!("the zip's entry at {at} has a name that isn't UTF-8"))?,
+            name: String::from_utf8(name.to_vec())
+                .with_context(|| format!("the zip's entry at {at} has a name that isn't UTF-8"))?,
             flags: u16_at(zip, at + 8)?,
             method: u16_at(zip, at + 10)?,
             crc: u32_at(zip, at + 16)?,
@@ -80,17 +83,26 @@ pub fn read(zip: &[u8], name: &str) -> Result<Vec<u8>> {
     let at = entry.local as usize;
     ensure!(u32_at(zip, at)? == LOCAL, "the zip's {name} has no local header at {at}");
     let start = at + 30 + usize::from(u16_at(zip, at + 26)?) + usize::from(u16_at(zip, at + 28)?);
-    let data = zip.get(start..start + entry.compressed as usize).ok_or_else(|| anyhow!("the zip's {name} runs past its end"))?;
+    let data = zip
+        .get(start..start + entry.compressed as usize)
+        .ok_or_else(|| anyhow!("the zip's {name} runs past its end"))?;
     let bytes = match entry.method {
         0 => data.to_vec(),
         8 => {
             let mut bytes = Vec::with_capacity(entry.size as usize);
-            flate2::read::DeflateDecoder::new(data).read_to_end(&mut bytes).with_context(|| format!("inflating the zip's {name}"))?;
+            flate2::read::DeflateDecoder::new(data)
+                .read_to_end(&mut bytes)
+                .with_context(|| format!("inflating the zip's {name}"))?;
             bytes
         }
         method => bail!("the zip's {name} is compressed by method {method}, neither stored nor deflated"),
     };
-    ensure!(bytes.len() == entry.size as usize, "the zip's {name} inflates to {} bytes, not the {} its entry gives", bytes.len(), entry.size);
+    ensure!(
+        bytes.len() == entry.size as usize,
+        "the zip's {name} inflates to {} bytes, not the {} its entry gives",
+        bytes.len(),
+        entry.size
+    );
     let crc = crate::crc32(&bytes);
     ensure!(crc == entry.crc, "the zip's {name} has the CRC-32 {crc:08x}, not the {:08x} its entry gives", entry.crc);
     Ok(bytes)

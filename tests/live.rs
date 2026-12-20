@@ -85,7 +85,10 @@ fn a_page_other_than_390s_filled_in_passes_through_as_served_and_says_why() {
         "a page already patched"
     );
     let Passed::Original { said } = pass(page, b"\xff\xfe") else { panic!("bytes that aren't UTF-8 patched") };
-    assert_eq!(said, "NOT patched, passed through as served: the page isn't UTF-8: invalid utf-8 sequence of 1 bytes from index 0");
+    assert_eq!(
+        said,
+        "NOT patched, passed through as served: the page isn't UTF-8: invalid utf-8 sequence of 1 bytes from index 0"
+    );
     // A tag's value of more than one line, which would move the lines the diff goes by: not the template filled in.
     let moved = as_served(testing::PAGE).replace("c2Vzc2lvbi12YWx1ZQ==", "one\ntwo");
     assert!(matches!(pass(page, moved.as_bytes()), Passed::Original { .. }));
@@ -104,7 +107,9 @@ fn a_script_is_the_patchs_only_in_place_of_390s_own_by_its_sha256() {
     let other = sha256(b"var served;\n");
     assert_eq!(
         script(&keyboard.patch, patched, b"var served;\n"),
-        Passed::Original { said: format!("NOT patched, passed through as served: its SHA-256 is {other}, not 3.90's {original}") }
+        Passed::Original {
+            said: format!("NOT patched, passed through as served: its SHA-256 is {other}, not 3.90's {original}")
+        }
     );
 }
 

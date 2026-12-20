@@ -45,7 +45,8 @@ pub const UBOOT: &str = "u-boot.bin";
 pub const ROOTFS: &str = "out_rootfs_img.bin";
 pub const KERNEL: &str = "out_kernel.bin";
 pub const WEBFS: &str = "out_webfs_img.bin";
-pub const IMAGES: [(&str, &str); 4] = [(UBOOT, "bootloader"), (ROOTFS, "rootFS"), (KERNEL, "kernel"), (WEBFS, WEB_PARTITION)];
+pub const IMAGES: [(&str, &str); 4] =
+    [(UBOOT, "bootloader"), (ROOTFS, "rootFS"), (KERNEL, "kernel"), (WEBFS, WEB_PARTITION)];
 /// The kernel's names for the web filesystem's partition, and the index's.
 pub const WEB_PARTITION: &str = "webpage";
 pub const INDEX_PARTITION: &str = "uboot_env";
@@ -78,7 +79,11 @@ pub struct Index {
 
 /// A number of the index: lowercase hex, as `%x` writes it, up to `separator`; and how many bytes it took.
 fn hex_field(text: &[u8], separator: u8) -> Result<(u32, usize)> {
-    let length = text.iter().take(9).position(|&byte| byte == separator).ok_or_else(|| anyhow!("a number that doesn't end in 8 digits"))?;
+    let length = text
+        .iter()
+        .take(9)
+        .position(|&byte| byte == separator)
+        .ok_or_else(|| anyhow!("a number that doesn't end in 8 digits"))?;
     let digits = std::str::from_utf8(&text[..length]).context("a number that isn't text")?;
     let value = u32::from_str_radix(digits, 16).with_context(|| format!("{digits:?} isn't a hex number"))?;
     ensure!(format!("{value:x}") == digits, "{digits:?} isn't written as %x writes it");
@@ -88,7 +93,8 @@ fn hex_field(text: &[u8], separator: u8) -> Result<(u32, usize)> {
 impl Index {
     /// The index at [`INDEX_AT`] in `image`.
     pub fn parse(image: &[u8]) -> Result<Index> {
-        let area = image.get(INDEX_AT..).ok_or_else(|| anyhow!("the image is too short to have an index at {INDEX_AT:#x}"))?;
+        let area =
+            image.get(INDEX_AT..).ok_or_else(|| anyhow!("the image is too short to have an index at {INDEX_AT:#x}"))?;
         let mut entries = Vec::new();
         let mut at = 0;
         while !area[at..].starts_with(b"[end]") {
@@ -96,13 +102,20 @@ impl Index {
             ensure!(area[at..].starts_with(b"[img]: "), "the index has neither [img]: nor [end] at {place:#x}");
             ensure!(entries.len() < 16, "the index lists more than 16 images");
             at += 7;
-            let (start, used) = hex_field(&area[at..], b' ').with_context(|| format!("the index's entry at {place:#x}"))?;
+            let (start, used) =
+                hex_field(&area[at..], b' ').with_context(|| format!("the index's entry at {place:#x}"))?;
             at += used;
-            let (length, used) = hex_field(&area[at..], b' ').with_context(|| format!("the index's entry at {place:#x}"))?;
+            let (length, used) =
+                hex_field(&area[at..], b' ').with_context(|| format!("the index's entry at {place:#x}"))?;
             at += used;
-            let (crc, used) = hex_field(&area[at..], b' ').with_context(|| format!("the index's entry at {place:#x}"))?;
+            let (crc, used) =
+                hex_field(&area[at..], b' ').with_context(|| format!("the index's entry at {place:#x}"))?;
             at += used;
-            let length_of_name = area[at..].iter().take(64).position(|&byte| byte == b'[').ok_or_else(|| anyhow!("the index's entry at {place:#x} has no end"))?;
+            let length_of_name = area[at..]
+                .iter()
+                .take(64)
+                .position(|&byte| byte == b'[')
+                .ok_or_else(|| anyhow!("the index's entry at {place:#x} has no end"))?;
             let name = &area[at..at + length_of_name];
             ensure!(
                 !name.is_empty() && name.iter().all(|&byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)),
@@ -124,7 +137,11 @@ impl Index {
 
     /// Where `name`'s entry begins in [`Index::text`].
     pub fn offset_of(&self, name: &str) -> Result<usize> {
-        let position = self.entries.iter().position(|entry| entry.name == name).ok_or_else(|| anyhow!("the index lists no {name}"))?;
+        let position = self
+            .entries
+            .iter()
+            .position(|entry| entry.name == name)
+            .ok_or_else(|| anyhow!("the index lists no {name}"))?;
         Ok(self.entries[..position].iter().map(|entry| entry.text().len()).sum())
     }
 
@@ -179,7 +196,10 @@ impl Footer {
     /// image's acceptance would hang on which one the BMC uses.
     pub fn info(crc: u32, length: u32) -> Result<[u8; 8]> {
         ensure!(crc >= 0x1000_0000, "a CRC-32 of {crc:08x}, whose first four hex digits the footer reads two ways");
-        ensure!((0x10_0000..=0xFF_FFFF).contains(&length), "a length of {length:#x}, whose first four hex digits the footer reads two ways");
+        ensure!(
+            (0x10_0000..=0xFF_FFFF).contains(&length),
+            "a length of {length:#x}, whose first four hex digits the footer reads two ways"
+        );
         let text = format!("{:x}{:x}", crc >> 16, length >> 8);
         Ok(text.as_bytes().try_into().expect("four hex digits of each"))
     }
@@ -274,7 +294,11 @@ impl<'a> Image<'a> {
             );
         }
         let index_partition = kernel::named(&partitions, INDEX_PARTITION)?;
-        ensure!(index_partition.offset as usize == INDEX_AT, "the kernel's {INDEX_PARTITION} is at {:#x}, not the index's {INDEX_AT:#x}", index_partition.offset);
+        ensure!(
+            index_partition.offset as usize == INDEX_AT,
+            "the kernel's {INDEX_PARTITION} is at {:#x}, not the index's {INDEX_AT:#x}",
+            index_partition.offset
+        );
         let text = index.text();
         ensure!(
             Fill::of(&bytes[INDEX_AT + text.len()..index_partition.range().end]) == Fill::Zeros,
@@ -283,11 +307,17 @@ impl<'a> Image<'a> {
 
         let root_entry = index.get(ROOTFS)?;
         let root = Cramfs::parse(&bytes[root_entry.range()]).context("the root filesystem")?;
-        ensure!(root.bytes.len() == root_entry.length as usize, "the root cramfs is {} bytes, its index entry {}", root.bytes.len(), root_entry.length);
+        ensure!(
+            root.bytes.len() == root_entry.length as usize,
+            "the root cramfs is {} bytes, its index entry {}",
+            root.bytes.len(),
+            root_entry.length
+        );
 
         let web_entry = index.get(WEBFS)?;
         let web_partition = kernel::named(&partitions, WEB_PARTITION)?;
-        let web = Cramfs::parse(&bytes[web_entry.start as usize..web_partition.range().end]).context("the web filesystem")?;
+        let web =
+            Cramfs::parse(&bytes[web_entry.start as usize..web_partition.range().end]).context("the web filesystem")?;
         ensure!(
             web.bytes.len() + FOOTER_COVERED == web_entry.length as usize,
             "the web cramfs is {} bytes, and its index entry {}, not 10 more",
@@ -295,12 +325,26 @@ impl<'a> Image<'a> {
             web_entry.length
         );
         let footer_at = web_entry.start as usize + web.bytes.len();
-        ensure!(footer_at + FOOTER <= web_partition.range().end, "the footer doesn't fit in the web filesystem's partition");
-        let footer = Footer::parse(&bytes[footer_at..]).with_context(|| format!("after the web filesystem, at {footer_at:#x}"))?;
+        ensure!(
+            footer_at + FOOTER <= web_partition.range().end,
+            "the footer doesn't fit in the web filesystem's partition"
+        );
+        let footer = Footer::parse(&bytes[footer_at..])
+            .with_context(|| format!("after the web filesystem, at {footer_at:#x}"))?;
         let rootfs = Footer::info(root_entry.crc, root_entry.length)?;
         let webfs = Footer::info(web_entry.crc, web_entry.length)?;
-        ensure!(footer.rootfs == rootfs, "the footer keeps {} for the root filesystem, and its entry gives {}", Footer::said(&footer.rootfs), Footer::said(&rootfs));
-        ensure!(footer.webfs == webfs, "the footer keeps {} for the web filesystem, and its entry gives {}", Footer::said(&footer.webfs), Footer::said(&webfs));
+        ensure!(
+            footer.rootfs == rootfs,
+            "the footer keeps {} for the root filesystem, and its entry gives {}",
+            Footer::said(&footer.rootfs),
+            Footer::said(&rootfs)
+        );
+        ensure!(
+            footer.webfs == webfs,
+            "the footer keeps {} for the web filesystem, and its entry gives {}",
+            Footer::said(&footer.webfs),
+            Footer::said(&webfs)
+        );
         ensure!(
             Fill::of(&bytes[footer_at + FOOTER..web_partition.range().end]) == Fill::Erased,
             "the web filesystem's partition isn't erased after the footer"
@@ -337,7 +381,9 @@ impl<'a> Image<'a> {
                 None => tried.push(level),
             }
         }
-        bail!("the rebuilt web filesystem's CRC-32 has fewer than 8 hex digits at every zlib level tried, {tried:?}, so ATEN's footer would read it two ways")
+        bail!(
+            "the rebuilt web filesystem's CRC-32 has fewer than 8 hex digits at every zlib level tried, {tried:?}, so ATEN's footer would read it two ways"
+        )
     }
 
     /// The image with `web` in place of its web filesystem, the footer and index as [`Image::rebuild`] says; none if
@@ -381,14 +427,20 @@ impl<'a> Image<'a> {
     pub fn map(&self) -> Vec<String> {
         let mut lines = Vec::new();
         let mut covered = 0usize;
-        let mut partitions: Vec<&Partition> = self.partitions.iter().filter(|partition| partition.name != "all_part").collect();
+        let mut partitions: Vec<&Partition> =
+            self.partitions.iter().filter(|partition| partition.name != "all_part").collect();
         partitions.sort_by_key(|partition| partition.offset);
         for partition in partitions {
             let range = partition.range();
             if range.start > covered {
-                lines.push(format!("{} (no partition): {}", crate::said(&(covered..range.start)), Fill::of(&self.bytes[covered..range.start]).said()));
+                lines.push(format!(
+                    "{} (no partition): {}",
+                    crate::said(&(covered..range.start)),
+                    Fill::of(&self.bytes[covered..range.start]).said()
+                ));
             }
-            let entry = self.index.entries.iter().find(|entry| entry.start as usize == range.start && entry.name != WEBFS);
+            let entry =
+                self.index.entries.iter().find(|entry| entry.start as usize == range.start && entry.name != WEBFS);
             let held = if partition.name == WEB_PARTITION {
                 let entry = self.index.get(WEBFS).expect("checked by parse");
                 format!(
@@ -401,7 +453,11 @@ impl<'a> Image<'a> {
                     Fill::of(&self.bytes[self.footer_at + FOOTER..range.end]).said()
                 )
             } else if partition.name == INDEX_PARTITION {
-                format!("the index, {} bytes; then {}", self.index.text().len(), Fill::of(&self.bytes[INDEX_AT + self.index.text().len()..range.end]).said())
+                format!(
+                    "the index, {} bytes; then {}",
+                    self.index.text().len(),
+                    Fill::of(&self.bytes[INDEX_AT + self.index.text().len()..range.end]).said()
+                )
             } else if let Some(entry) = entry {
                 format!(
                     "{}, {:#x} bytes, CRC-32 {:08x}; then {}",
@@ -417,7 +473,11 @@ impl<'a> Image<'a> {
             covered = range.end;
         }
         if covered < SIZE {
-            lines.push(format!("{} (no partition): {}", crate::said(&(covered..SIZE)), Fill::of(&self.bytes[covered..]).said()));
+            lines.push(format!(
+                "{} (no partition): {}",
+                crate::said(&(covered..SIZE)),
+                Fill::of(&self.bytes[covered..]).said()
+            ));
         }
         lines
     }

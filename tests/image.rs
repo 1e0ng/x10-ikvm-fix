@@ -12,14 +12,23 @@ use x10_ikvm_fix::testing::{self, PARTITIONS};
 fn an_image_laid_out_as_390_reads_whole_and_its_map_says_where_everything_is() {
     let bytes = testing::web_image();
     let image = Image::parse(&bytes).unwrap();
-    let expected: Vec<Partition> = PARTITIONS.iter().map(|(name, offset, size)| Partition { name: name.to_string(), offset: *offset, size: *size }).collect();
+    let expected: Vec<Partition> = PARTITIONS
+        .iter()
+        .map(|(name, offset, size)| Partition { name: name.to_string(), offset: *offset, size: *size })
+        .collect();
     assert_eq!(image.partitions, expected, "the kernel's own table");
     let names: Vec<&str> = image.index.entries.iter().map(|entry| entry.name.as_str()).collect();
     assert_eq!(names, ["u-boot.bin", "out_rootfs_img.bin", "out_kernel.bin", "out_webfs_img.bin"]);
     assert_eq!(image.footer_at, 0x170_0000 + image.web.bytes.len());
     assert_eq!((image.footer.major, image.footer.minor), (3, 0x90));
     let map = image.map();
-    assert_eq!(map[0], format!("0x0000000-0x0100000 bootloader: u-boot.bin, 0x10000 bytes, CRC-32 {:08x}; then erased (0xff)", image.index.entries[0].crc));
+    assert_eq!(
+        map[0],
+        format!(
+            "0x0000000-0x0100000 bootloader: u-boot.bin, 0x10000 bytes, CRC-32 {:08x}; then erased (0xff)",
+            image.index.entries[0].crc
+        )
+    );
     assert_eq!(map[1], "0x0100000-0x0400000 nvram: zeros");
     assert!(map[4].starts_with("0x1700000-0x1f40000 webpage: out_webfs_img.bin, a cramfs of "), "{}", map[4]);
     assert_eq!(map[5], "0x1f40000-0x1fc0000 (no partition): zeros");
@@ -122,11 +131,17 @@ fn an_image_whose_crc_or_footer_is_off_is_refused() {
 
     let mut footer = bytes.clone();
     footer[image.footer_at + 19] = b'0';
-    assert!(Image::parse(&footer).unwrap_err().to_string().starts_with("the footer keeps 0"), "the web filesystem's info changed");
+    assert!(
+        Image::parse(&footer).unwrap_err().to_string().starts_with("the footer keeps 0"),
+        "the web filesystem's info changed"
+    );
 
     let mut erased = bytes.clone();
     erased[0x1F3_FFFF] = 0;
-    assert_eq!(Image::parse(&erased).unwrap_err().to_string(), "the web filesystem's partition isn't erased after the footer");
+    assert_eq!(
+        Image::parse(&erased).unwrap_err().to_string(),
+        "the web filesystem's partition isn't erased after the footer"
+    );
 
     assert!(Image::parse(&bytes[..bytes.len() - 1]).is_err());
 }
@@ -136,7 +151,10 @@ fn the_kernel_gives_its_partition_table_and_its_uimage_is_checked() {
     let uimage = testing::uimage(&testing::kernel(&PARTITIONS));
     let partitions = kernel::partitions(&uimage).unwrap();
     assert_eq!(kernel::named(&partitions, "webpage").unwrap().range(), 0x170_0000..0x1F4_0000);
-    assert_eq!(kernel::named(&partitions, "nope").unwrap_err().to_string(), "the kernel's flash map has 0 partitions named nope, not one");
+    assert_eq!(
+        kernel::named(&partitions, "nope").unwrap_err().to_string(),
+        "the kernel's flash map has 0 partitions named nope, not one"
+    );
 
     let mut broken = uimage.clone();
     broken[100] ^= 1;
@@ -145,7 +163,10 @@ fn the_kernel_gives_its_partition_table_and_its_uimage_is_checked() {
     // Two tables in one kernel: which is the flash's can't be told.
     let mut twice = testing::kernel(&PARTITIONS);
     twice.extend(testing::kernel(&PARTITIONS));
-    assert_eq!(kernel::table(&twice, 0xC000_8000).unwrap_err().to_string(), "the kernel has 2 runs that read as an MTD partition table, not one");
+    assert_eq!(
+        kernel::table(&twice, 0xC000_8000).unwrap_err().to_string(),
+        "the kernel has 2 runs that read as an MTD partition table, not one"
+    );
 }
 
 #[test]
@@ -155,7 +176,10 @@ fn supermicros_zip_gives_its_image_checked_against_its_crc() {
     assert_eq!(x10_ikvm_fix::zip::read(&zip, "FIRMWARE.bin").unwrap(), bytes);
     let entries = x10_ikvm_fix::zip::entries(&zip).unwrap();
     assert_eq!((entries.len(), entries[0].method, entries[0].size as usize), (1, 8, bytes.len()));
-    assert_eq!(x10_ikvm_fix::zip::read(&zip, "OTHER.bin").unwrap_err().to_string(), "the zip has 0 entries named OTHER.bin, not one");
+    assert_eq!(
+        x10_ikvm_fix::zip::read(&zip, "OTHER.bin").unwrap_err().to_string(),
+        "the zip has 0 entries named OTHER.bin, not one"
+    );
     let mut crc = zip.clone();
     let at = zip.len() - 22 - 46 - "FIRMWARE.bin".len() + 16;
     crc[at] ^= 1;

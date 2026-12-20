@@ -142,7 +142,11 @@ impl ServerCertVerifier for Pinned {
         if sha == self.sha {
             Ok(ServerCertVerified::assertion())
         } else {
-            Err(rustls::Error::General(format!("the BMC's certificate has the SHA-256 {}, not the one pinned, {}", hex(&sha), hex(&self.sha))))
+            Err(rustls::Error::General(format!(
+                "the BMC's certificate has the SHA-256 {}, not the one pinned, {}",
+                hex(&sha),
+                hex(&self.sha)
+            )))
         }
     }
 
@@ -194,11 +198,20 @@ impl Address {
             "http" => false,
             scheme => bail!("{url}: an https:// address, not {scheme}://"),
         };
-        ensure!(parsed.path() == "/" && parsed.query().is_none(), "{url}: the BMC's address alone, https://HOST or https://HOST:PORT, with no path");
-        ensure!(parsed.username().is_empty() && parsed.password().is_none(), "{url}: the login goes in --user and BMC_PASSWORD, not in the address");
+        ensure!(
+            parsed.path() == "/" && parsed.query().is_none(),
+            "{url}: the BMC's address alone, https://HOST or https://HOST:PORT, with no path"
+        );
+        ensure!(
+            parsed.username().is_empty() && parsed.password().is_none(),
+            "{url}: the login goes in --user and BMC_PASSWORD, not in the address"
+        );
         let port = parsed.port_or_known_default().ok_or_else(|| anyhow!("{url} has no port"))?;
         let (host, server_name) = match parsed.host().ok_or_else(|| anyhow!("{url} has no host"))? {
-            url::Host::Domain(name) => (name.to_string(), ServerName::try_from(name.to_string()).with_context(|| format!("{name} isn't a host's name"))?),
+            url::Host::Domain(name) => (
+                name.to_string(),
+                ServerName::try_from(name.to_string()).with_context(|| format!("{name} isn't a host's name"))?,
+            ),
             url::Host::Ipv4(ip) => (ip.to_string(), ServerName::IpAddress(std::net::IpAddr::V4(ip).into())),
             url::Host::Ipv6(ip) => (format!("[{ip}]"), ServerName::IpAddress(std::net::IpAddr::V6(ip).into())),
         };
@@ -219,7 +232,11 @@ impl Address {
             ServerName::IpAddress(ip) => std::net::IpAddr::from(*ip).to_string(),
             _ => bail!("{} isn't a name or an address", self.host),
         };
-        (name.as_str(), self.port).to_socket_addrs().with_context(|| format!("resolving {name}"))?.next().ok_or_else(|| anyhow!("{name} has no address"))
+        (name.as_str(), self.port)
+            .to_socket_addrs()
+            .with_context(|| format!("resolving {name}"))?
+            .next()
+            .ok_or_else(|| anyhow!("{name} has no address"))
     }
 }
 
@@ -233,10 +250,13 @@ pub async fn served(url: &str, config: Arc<ClientConfig>) -> Result<Vec<u8>> {
         .await
         .map_err(|_| anyhow!("no connection to {at} within {} s", CONNECT_WITHIN.as_secs()))?
         .with_context(|| format!("connecting to {at}"))?;
-    let tls = tokio::time::timeout(CONNECT_WITHIN, tokio_rustls::TlsConnector::from(config).connect(address.server_name.clone(), tcp))
-        .await
-        .map_err(|_| anyhow!("no TLS handshake with {} within {} s", address.host, CONNECT_WITHIN.as_secs()))?
-        .with_context(|| format!("TLS with {}", address.host))?;
+    let tls = tokio::time::timeout(
+        CONNECT_WITHIN,
+        tokio_rustls::TlsConnector::from(config).connect(address.server_name.clone(), tcp),
+    )
+    .await
+    .map_err(|_| anyhow!("no TLS handshake with {} within {} s", address.host, CONNECT_WITHIN.as_secs()))?
+    .with_context(|| format!("TLS with {}", address.host))?;
     let (_, connection) = tls.get_ref();
     let chain = connection.peer_certificates().ok_or_else(|| anyhow!("{} sent no certificate", address.host))?;
     Ok(chain.first().ok_or_else(|| anyhow!("{} sent no certificate", address.host))?.as_ref().to_vec())

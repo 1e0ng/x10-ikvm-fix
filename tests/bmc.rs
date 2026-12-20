@@ -10,11 +10,19 @@ const PAGE_END: &str = "<script>SmcCsrfInsert (\"CSRF_TOKEN\", \"dGVzdC1jc3JmLXR
 #[test]
 fn each_page_gives_one_csrf_token() {
     assert_eq!(csrf_of(PAGE_END).unwrap(), "dGVzdC1jc3JmLXRva2VuLTAxMjM0NTY3ODlhYmNkZWY");
-    let with_definition = format!("function SmcCsrfInsert (name, token)\n{{\n    _doCsrfInsert (name, token);\n}}\n{PAGE_END}");
-    assert_eq!(csrf_of(&with_definition).unwrap(), "dGVzdC1jc3JmLXRva2VuLTAxMjM0NTY3ODlhYmNkZWY", "the function's own definition isn't a token");
+    let with_definition =
+        format!("function SmcCsrfInsert (name, token)\n{{\n    _doCsrfInsert (name, token);\n}}\n{PAGE_END}");
+    assert_eq!(
+        csrf_of(&with_definition).unwrap(),
+        "dGVzdC1jc3JmLXRva2VuLTAxMjM0NTY3ODlhYmNkZWY",
+        "the function's own definition isn't a token"
+    );
     // A page for a session that has ended: the login page's script, no token.
     let ended = "<body onload= 'logout_alert()'>\n</body>";
-    assert_eq!(format!("{:#}", csrf_of(ended).unwrap_err()), "the page gives no CSRF token: the BMC's session may have ended");
+    assert_eq!(
+        format!("{:#}", csrf_of(ended).unwrap_err()),
+        "the page gives no CSRF token: the BMC's session may have ended"
+    );
     assert!(csrf_of(&format!("{PAGE_END}{PAGE_END}")).is_err(), "two tokens");
     assert!(csrf_of("<script>SmcCsrfInsert (\"CSRF_TOKEN\", \"\");</script>").is_err(), "an empty token");
 }
@@ -31,7 +39,10 @@ fn the_pages_scripts_post_their_parameters_as_prototype_encodes_them() {
 #[test]
 fn the_bmcs_answers_are_read_as_its_pages_read_them() {
     let xml = "<?xml version=\"1.0\"?>  <IPMI>  <FW_VERSION NEW=\"0390\" OLD=\"0390\"/>  </IPMI>";
-    assert_eq!(element(xml, "FW_VERSION").unwrap(), [("NEW".to_string(), "0390".to_string()), ("OLD".to_string(), "0390".to_string())]);
+    assert_eq!(
+        element(xml, "FW_VERSION").unwrap(),
+        [("NEW".to_string(), "0390".to_string()), ("OLD".to_string(), "0390".to_string())]
+    );
     assert!(element("<A><STATUS X=\"1\"/><STATUS X=\"2\"/></A>", "STATUS").is_err(), "one, not two");
     assert!(element("<STATUSES/>", "STATUS").is_err(), "STATUS, not a longer name");
     assert!(element("<STATUS X=1/>", "STATUS").is_err(), "an unquoted attribute");

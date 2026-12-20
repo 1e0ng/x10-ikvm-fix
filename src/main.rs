@@ -18,7 +18,10 @@ use x10_ikvm_fix::tls::{self, Address, Trust};
 use x10_ikvm_fix::{commands, live};
 
 #[derive(Parser)]
-#[command(version, about = "Fixes the iKVM/HTML5 console of Supermicro X10 BMCs on ATEN's firmware 3.90: keys by their place on the keyboard, and a picture that fits")]
+#[command(
+    version,
+    about = "Fixes the iKVM/HTML5 console of Supermicro X10 BMCs on ATEN's firmware 3.90: keys by their place on the keyboard, and a picture that fits"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -156,7 +159,9 @@ fn run(command: Command) -> Result<bool> {
             }
             let password = match std::env::var("BMC_PASSWORD") {
                 Ok(password) => password,
-                Err(std::env::VarError::NotPresent) => rpassword::prompt_password(format!("{user}'s password at {}: ", address.origin()))?,
+                Err(std::env::VarError::NotPresent) => {
+                    rpassword::prompt_password(format!("{user}'s password at {}: ", address.origin()))?
+                }
                 Err(error) => bail!("BMC_PASSWORD: {error}"),
             };
             let login = Login::new(&address.origin(), &user, &password, target.trust()?.config()?);
@@ -178,7 +183,9 @@ fn run(command: Command) -> Result<bool> {
                 Ok(_) => println!("This system trusts it for that name: --cert-sha256 isn't needed."),
                 Err(error) => {
                     println!("This system doesn't trust it ({error:#}).");
-                    println!("If that is your BMC's own certificate, as its web page's certificate viewer in your browser shows it, pin it with");
+                    println!(
+                        "If that is your BMC's own certificate, as its web page's certificate viewer in your browser shows it, pin it with"
+                    );
                     println!("  --cert-sha256 {}", tls::fingerprint(&der));
                 }
             }

@@ -25,7 +25,12 @@ pub fn files_under(dir: &Path) -> Result<Vec<(String, Vec<u8>)>> {
             if path.is_dir() {
                 pending.push(path);
             } else {
-                let relative = path.strip_prefix(dir)?.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+                let relative = path
+                    .strip_prefix(dir)?
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
                 files.push((relative, std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?));
             }
         }
@@ -37,7 +42,12 @@ pub fn files_under(dir: &Path) -> Result<Vec<(String, Vec<u8>)>> {
 /// `check FILE`: what `file` is, against `firmware`, said, and whether all of it is as the patch wants: `(ok, said)`.
 /// With `served_dir`, what the BMC serves compared; with `extract`, the image's own copies of the files the patch
 /// changes written there.
-pub fn check(file: &Path, served_dir: Option<&Path>, extract: Option<&Path>, firmware: &Firmware) -> Result<(bool, String)> {
+pub fn check(
+    file: &Path,
+    served_dir: Option<&Path>,
+    extract: Option<&Path>,
+    firmware: &Firmware,
+) -> Result<(bool, String)> {
     let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
     let loaded = patch::load(&bytes, firmware)?;
     let mut ok = loaded.known;
@@ -79,7 +89,9 @@ pub fn check(file: &Path, served_dir: Option<&Path>, extract: Option<&Path>, fir
         ));
     }
     match image.rebuild(&Default::default()) {
-        Ok((same, _)) if same == loaded.image => said.push_str(&format!("ok a repack with no change is the same {} bytes\n", same.len())),
+        Ok((same, _)) if same == loaded.image => {
+            said.push_str(&format!("ok a repack with no change is the same {} bytes\n", same.len()))
+        }
         Ok(_) => {
             ok = false;
             said.push_str("NOT OK a repack with no change isn't the same bytes\n");
@@ -97,7 +109,10 @@ pub fn check(file: &Path, served_dir: Option<&Path>, extract: Option<&Path>, fir
         }
     }
     match patch::patched_files(&image, firmware) {
-        Ok(_) => said.push_str(&format!("ok each of the patch's {} diffs applies, and gives the file the patch gives, by its SHA-256\n", firmware.patches.len())),
+        Ok(_) => said.push_str(&format!(
+            "ok each of the patch's {} diffs applies, and gives the file the patch gives, by its SHA-256\n",
+            firmware.patches.len()
+        )),
         Err(error) => {
             ok = false;
             said.push_str(&format!("NOT OK the patch doesn't apply: {error:#}\n"));
@@ -111,9 +126,17 @@ pub fn check(file: &Path, served_dir: Option<&Path>, extract: Option<&Path>, fir
         }
     }
     let files = image.web.files();
-    said.push_str(&format!("the web filesystem's {} files, mounted at /web, with their bytes and SHA-256:\n", files.len()));
+    said.push_str(&format!(
+        "the web filesystem's {} files, mounted at /web, with their bytes and SHA-256:\n",
+        files.len()
+    ));
     for node in files {
-        said.push_str(&format!("  {} {} {}\n", node.path, node.inode.size, crate::sha256(&image.web.read(&node.path)?)));
+        said.push_str(&format!(
+            "  {} {} {}\n",
+            node.path,
+            node.inode.size,
+            crate::sha256(&image.web.read(&node.path)?)
+        ));
     }
     if let Some(dir) = served_dir {
         let compared = served::compare(&image.web, &files_under(dir)?)?;
@@ -129,7 +152,8 @@ pub fn check(file: &Path, served_dir: Option<&Path>, extract: Option<&Path>, fir
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&path, image.web.read(patch.path)?).with_context(|| format!("writing {}", path.display()))?;
+            std::fs::write(&path, image.web.read(patch.path)?)
+                .with_context(|| format!("writing {}", path.display()))?;
             said.push_str(&format!("wrote the image's {} to {}\n", patch.path, path.display()));
         }
     }
@@ -143,7 +167,10 @@ pub fn build(file: &Path, out: &Path, firmware: &Firmware) -> Result<(bool, Stri
     let loaded = patch::load(&bytes, firmware)?;
     let mut said: String = loaded.said.iter().map(|line| format!("{line}\n")).collect();
     if !loaded.known {
-        said.push_str(&format!("NOT OK nothing built: the patch is for {}, {}, alone\n", firmware.name, firmware.bin_name));
+        said.push_str(&format!(
+            "NOT OK nothing built: the patch is for {}, {}, alone\n",
+            firmware.name, firmware.bin_name
+        ));
         return Ok((false, said));
     }
     let built = match patch::build(&loaded.image, firmware) {

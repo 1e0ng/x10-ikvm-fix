@@ -113,7 +113,11 @@ impl Diff {
                     _ => bail!("the hunk {} has a line that is neither context, removed nor added", hunk_said(&hunk)),
                 }
             }
-            ensure!(olds == old_count && news == new_count, "the hunk {} has more lines than its counts", hunk_said(&hunk));
+            ensure!(
+                olds == old_count && news == new_count,
+                "the hunk {} has more lines than its counts",
+                hunk_said(&hunk)
+            );
             if let Some(last) = hunks.last() {
                 ensure!(
                     hunk.old_first()? >= last.old_first()? + last.old_count,

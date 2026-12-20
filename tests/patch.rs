@@ -21,7 +21,11 @@ fn the_firmware_is_known_by_its_zips_and_its_images_sha256() {
     let (bin, zip, firmware) = setup();
     let loaded = load(&zip, &firmware).unwrap();
     assert!(loaded.known && loaded.image == bin);
-    assert!(loaded.said[0].starts_with("ok the zip is a test firmware laid out as 3.90's, SHA-256 "), "{:?}", loaded.said);
+    assert!(
+        loaded.said[0].starts_with("ok the zip is a test firmware laid out as 3.90's, SHA-256 "),
+        "{:?}",
+        loaded.said
+    );
     assert_eq!(loaded.said[1], "the image in it: TEST.bin");
     assert!(load(&bin, &firmware).unwrap().known, "the image alone");
 
@@ -46,7 +50,9 @@ fn the_patched_image_differs_only_in_the_web_partition_and_its_index_entry_and_i
     let report = &built.report;
     assert!(report.starts_with("a test firmware laid out as 3.90, patched by x10-ikvm-fix "), "{report}");
     assert!(report.contains("A repack with no change: the same 33554432 bytes, SHA-256 "), "{report}");
-    assert!(report.contains("ok each of the table's 106 keys comes out through the BMC's Keymap as its own USB HID usage"));
+    assert!(
+        report.contains("ok each of the table's 106 keys comes out through the BMC's Keymap as its own USB HID usage")
+    );
     assert!(report.contains(&format!("/novnc/include/keyboard.js: {} bytes, SHA-256 ", testing::KEYBOARD.len())));
     assert!(report.contains("compressed blocks byte for byte 3.90's, read back."));
     assert!(!report.contains("OUTSIDE"));
@@ -64,7 +70,10 @@ fn an_image_whose_files_arent_the_firmwares_own_is_refused() {
     patches[0].original = "0000000000000000000000000000000000000000000000000000000000000000";
     firmware.patches = Box::leak(patches.into_boxed_slice());
     let error = build(&bin, &firmware).unwrap_err().to_string();
-    assert!(error.starts_with("not the firmware this patch is for: /novnc/include/keyboard.js has the SHA-256 "), "{error}");
+    assert!(
+        error.starts_with("not the firmware this patch is for: /novnc/include/keyboard.js has the SHA-256 "),
+        "{error}"
+    );
 }
 
 #[test]
@@ -88,7 +97,10 @@ fn a_diff_that_gives_another_file_than_the_patchs_builds_nothing() {
     firmware.patches = Box::leak(patches.into_boxed_slice());
     let error = format!("{:#}", build(&bin, &firmware).unwrap_err());
     assert!(error.starts_with("/page/man_ikvm_html5_bootstrap.www patched has the SHA-256 "), "{error}");
-    assert!(error.ends_with("not the patch's 1111111111111111111111111111111111111111111111111111111111111111"), "{error}");
+    assert!(
+        error.ends_with("not the patch's 1111111111111111111111111111111111111111111111111111111111111111"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -96,7 +108,11 @@ fn the_390_patch_is_four_diffs_of_390s_own_files_each_known_before_and_after_by_
     assert_eq!(X10_390.patches.len(), 4);
     for patch in X10_390.patches {
         for sha in [patch.original, patch.patched] {
-            assert!(sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()), "{}", patch.path);
+            assert!(
+                sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()),
+                "{}",
+                patch.path
+            );
         }
         assert_ne!(patch.original, patch.patched);
         let diff = patch.parsed().unwrap();
@@ -104,8 +120,14 @@ fn the_390_patch_is_four_diffs_of_390s_own_files_each_known_before_and_after_by_
     }
     let diff = |path: &str| X10_390.patches.iter().find(|patch| patch.path == path).unwrap().parsed().unwrap();
     let page = diff("/page/man_ikvm_html5_bootstrap.www");
-    assert_eq!(page.carried().lines().filter(|line| line.contains("class=")).collect::<Vec<_>>(), ["    <div class=\"container\">", "      <div class=\"jumbotron\">"]);
-    assert!(!page.added().contains("class="), "the console's container and jumbotron gone; the Virtual Media dialog's container, which the diff doesn't touch, stays");
+    assert_eq!(
+        page.carried().lines().filter(|line| line.contains("class=")).collect::<Vec<_>>(),
+        ["    <div class=\"container\">", "      <div class=\"jumbotron\">"]
+    );
+    assert!(
+        !page.added().contains("class="),
+        "the console's container and jumbotron gone; the Virtual Media dialog's container, which the diff doesn't touch, stays"
+    );
     let display = diff("/novnc/include/display.js").added();
     assert!(display.contains("canvas.style.width = Math.round(this._scale * width) + 'px';"));
     assert!(display.contains("canvas.style.height = Math.round(this._scale * height) + 'px';"));
@@ -135,7 +157,12 @@ fn the_diffs_carry_only_a_few_of_the_vendors_lines_for_context() {
     let mut added = 0;
     for patch in X10_390.patches {
         let diff = patch.parsed().unwrap();
-        assert!(longest_carried_run(&diff) <= 3, "{}: {} of the vendor's lines in a row", patch.path, longest_carried_run(&diff));
+        assert!(
+            longest_carried_run(&diff) <= 3,
+            "{}: {} of the vendor's lines in a row",
+            patch.path,
+            longest_carried_run(&diff)
+        );
         carried += diff.carried().len();
         added += diff.added().len();
     }
@@ -173,13 +200,22 @@ fn what_the_bmc_serves_is_the_images_file_or_its_page_with_its_tags_filled_in() 
     ];
     let compared = served::compare(&image.web, &served).unwrap();
     let verdicts: Vec<&Verdict> = compared.iter().map(|compared| &compared.verdict).collect();
-    assert_eq!(verdicts, [&Verdict::Same, &Verdict::Differs, &Verdict::Filled(1), &Verdict::Differs, &Verdict::NotInImage]);
-    assert_eq!(compared[0].said(), "ok novnc/include/keyboard.js is the image's /novnc/include/keyboard.js, byte for byte");
+    assert_eq!(
+        verdicts,
+        [&Verdict::Same, &Verdict::Differs, &Verdict::Filled(1), &Verdict::Differs, &Verdict::NotInImage]
+    );
+    assert_eq!(
+        compared[0].said(),
+        "ok novnc/include/keyboard.js is the image's /novnc/include/keyboard.js, byte for byte"
+    );
     assert_eq!(
         compared[2].said(),
         "ok man_ikvm_html5_bootstrap.html is the image's /page/man_ikvm_html5_bootstrap.www, its 1 tag(s) filled in by the CGI, its CSRF script aside"
     );
-    assert!(!compared.iter().any(|compared| compared.said().contains("dGVzdC1zZXNzaW9u")), "a session's value is never said");
+    assert!(
+        !compared.iter().any(|compared| compared.said().contains("dGVzdC1zZXNzaW9u")),
+        "a session's value is never said"
+    );
     assert_eq!(compared[4].said(), "note: login.cgi.html is no file of the image's web filesystem (a CGI's answer)");
 
     assert_eq!(served::fills("a $(X) b $(Y)\n", "a 1 b \n"), Some(2));

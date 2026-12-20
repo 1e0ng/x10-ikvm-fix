@@ -99,14 +99,26 @@ pub struct Refusal {
 /// file; the others sign out.
 pub const REFUSALS: &[Refusal] = &[
     Refusal { page: "fw_upload_chk1", says: "Another user is updating!", why: "another user is updating" },
-    Refusal { page: "fw_upload_chk2", says: "Update package type mismatch!", why: "can't find any images in the fw image you just uploaded" },
+    Refusal {
+        page: "fw_upload_chk2",
+        says: "Update package type mismatch!",
+        why: "can't find any images in the fw image you just uploaded",
+    },
     Refusal {
         page: "fw_upload_chk3",
         says: "This update package is not compatible with your system configuration.",
         why: "prohibit the user from updating this fw image",
     },
-    Refusal { page: "fw_upload_chk4", says: "Update package verification failed!", why: "signature verification failed on this fw image" },
-    Refusal { page: "fw_upload_chk5", says: "downgrade to this update package version!", why: "prohibit the user from downgrading this fw image" },
+    Refusal {
+        page: "fw_upload_chk4",
+        says: "Update package verification failed!",
+        why: "signature verification failed on this fw image",
+    },
+    Refusal {
+        page: "fw_upload_chk5",
+        says: "downgrade to this update package version!",
+        why: "prohibit the user from downgrading this fw image",
+    },
 ];
 
 /// How long each wait lasts, and how often the BMC is asked.
@@ -165,7 +177,11 @@ fn step(log: &Log, asked: &str, status: StatusCode) {
 /// Minutes or seconds, as a line says a wait.
 fn waited(duration: Duration) -> String {
     let seconds = duration.as_secs();
-    if seconds >= 120 && seconds.is_multiple_of(60) { format!("{} minutes", seconds / 60) } else { format!("{} s", duration.as_secs_f64()) }
+    if seconds >= 120 && seconds.is_multiple_of(60) {
+        format!("{} minutes", seconds / 60)
+    } else {
+        format!("{} s", duration.as_secs_f64())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -202,7 +218,8 @@ pub struct Checked {
 pub fn reported(report: &str) -> Option<(usize, String)> {
     let line = report.lines().rev().find_map(|line| line.strip_prefix("ok the patched image: "))?;
     let (size, rest) = line.split_once(" bytes, SHA-256 ")?;
-    let sha = rest.get(..64).filter(|sha| sha.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()))?;
+    let sha =
+        rest.get(..64).filter(|sha| sha.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()))?;
     (rest.len() == 64 || rest[64..].starts_with(';')).then_some(())?;
     Some((size.parse().ok()?, sha.to_string()))
 }
@@ -213,49 +230,90 @@ pub fn reported(report: &str) -> Option<(usize, String)> {
 /// the patch's in a build, 3.90's own in Supermicro's; and the patch's key table checked against its keymap. An error
 /// says why it is refused.
 pub fn checked(path: &Path, firmware: &Firmware) -> Result<Checked> {
-    let name = path.file_name().and_then(|name| name.to_str()).ok_or_else(|| anyhow!("{} has no file name", path.display()))?.to_string();
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| anyhow!("{} has no file name", path.display()))?
+        .to_string();
     ensure!(name.ends_with(".bin"), "{name}: the upload page takes a file whose name ends .bin alone");
     ensure!(
         name.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'"' && byte != b'\\'),
         "{name}: a file name the upload's form can't carry as it is"
     );
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    ensure!(bytes.len() <= UPLOAD_LIMIT, "{name} is {} bytes, more than the upload page takes, {UPLOAD_LIMIT}", bytes.len());
+    ensure!(
+        bytes.len() <= UPLOAD_LIMIT,
+        "{name} is {} bytes, more than the upload page takes, {UPLOAD_LIMIT}",
+        bytes.len()
+    );
     let sha = sha256(&bytes);
     let mut said = Vec::new();
     let kind = if sha == firmware.bin_sha256 {
-        said.push(format!("ok the image {name} is Supermicro's own {}: {} bytes, SHA-256 {sha}", firmware.bin_name, bytes.len()));
+        said.push(format!(
+            "ok the image {name} is Supermicro's own {}: {} bytes, SHA-256 {sha}",
+            firmware.bin_name,
+            bytes.len()
+        ));
         Kind::Original
     } else {
         let report_path = path.with_extension("txt");
         let report = std::fs::read_to_string(&report_path).with_context(|| {
-            format!("{name}, SHA-256 {sha}, isn't Supermicro's {}, and no build's report is beside it: reading {}", firmware.bin_name, report_path.display())
+            format!(
+                "{name}, SHA-256 {sha}, isn't Supermicro's {}, and no build's report is beside it: reading {}",
+                firmware.bin_name,
+                report_path.display()
+            )
         })?;
         let header = format!("{}{BUILT_BY}", firmware.name);
-        ensure!(report.starts_with(&header), "{} isn't a report of `x10-ikvm-fix build` for {}", report_path.display(), firmware.name);
-        let (size, vouched) = reported(&report).ok_or_else(|| anyhow!("{} gives no line \"ok the patched image: N bytes, SHA-256 …\"", report_path.display()))?;
+        ensure!(
+            report.starts_with(&header),
+            "{} isn't a report of `x10-ikvm-fix build` for {}",
+            report_path.display(),
+            firmware.name
+        );
+        let (size, vouched) = reported(&report).ok_or_else(|| {
+            anyhow!("{} gives no line \"ok the patched image: N bytes, SHA-256 …\"", report_path.display())
+        })?;
         ensure!(
             size == bytes.len() && vouched == sha,
             "{name} is {} bytes, SHA-256 {sha}; its report, {}, gives {size} bytes, SHA-256 {vouched}",
             bytes.len(),
             report_path.display()
         );
-        said.push(format!("ok the image {name} is the build its report {} gives: {size} bytes, SHA-256 {sha}", report_path.display()));
+        said.push(format!(
+            "ok the image {name} is the build its report {} gives: {size} bytes, SHA-256 {sha}",
+            report_path.display()
+        ));
         Kind::Built { report: report_path }
     };
 
     let image = Image::parse(&bytes).context("the image doesn't read whole")?;
     let version = format!("{}.{:02x}", image.footer.major, image.footer.minor);
-    ensure!(version == VERSION, "the image's footer gives version {version}, not {VERSION}: this flash is for {VERSION} over {VERSION} alone");
-    said.push(format!("ok it reads whole: every image's CRC-32, the uImage's, both cramfs's and ATEN's footer, version {version}"));
+    ensure!(
+        version == VERSION,
+        "the image's footer gives version {version}, not {VERSION}: this flash is for {VERSION} over {VERSION} alone"
+    );
+    said.push(format!(
+        "ok it reads whole: every image's CRC-32, the uImage's, both cramfs's and ATEN's footer, version {version}"
+    ));
     let (same, _) = image.rebuild(&BTreeMap::new()).context("repacking the image with no change")?;
     ensure!(same == bytes, "a repack of the image with no change isn't the same bytes");
     said.push(format!("ok a repack with no change is the same {} bytes", bytes.len()));
     for patch in firmware.patches {
         let file = image.web.read(patch.path)?;
         match kind {
-            Kind::Original => ensure!(sha256(&file) == patch.original, "the image's {} isn't 3.90's own, SHA-256 {}", patch.path, patch.original),
-            Kind::Built { .. } => ensure!(sha256(&file) == patch.patched, "the image's {} isn't the patch's, SHA-256 {}", patch.path, patch.patched),
+            Kind::Original => ensure!(
+                sha256(&file) == patch.original,
+                "the image's {} isn't 3.90's own, SHA-256 {}",
+                patch.path,
+                patch.original
+            ),
+            Kind::Built { .. } => ensure!(
+                sha256(&file) == patch.patched,
+                "the image's {} isn't the patch's, SHA-256 {}",
+                patch.path,
+                patch.patched
+            ),
         }
     }
     let whose = if kind == Kind::Original { "3.90's own" } else { "the patch's" };
@@ -268,7 +326,10 @@ pub fn checked(path: &Path, firmware: &Firmware) -> Result<Checked> {
     for patch in firmware.patches {
         let file = image.web.read(patch.path)?;
         match patch.path.strip_prefix("/page/").and_then(|page| page.strip_suffix(".www")) {
-            Some(page) => pages.push((page.to_string(), String::from_utf8(file).with_context(|| format!("the image's {}", patch.path))?)),
+            Some(page) => pages.push((
+                page.to_string(),
+                String::from_utf8(file).with_context(|| format!("the image's {}", patch.path))?,
+            )),
             None => scripts.push((patch.path.to_string(), sha256(&file))),
         }
     }
@@ -281,7 +342,11 @@ pub fn checked(path: &Path, firmware: &Firmware) -> Result<Checked> {
 
 /// The attribute `name` of the element `tag`'s `attributes`.
 fn attribute<'a>(attributes: &'a [(String, String)], tag: &str, name: &str) -> Result<&'a str> {
-    attributes.iter().find(|(found, _)| found == name).map(|(_, value)| value.as_str()).ok_or_else(|| anyhow!("the IPMI's {tag} has no {name}"))
+    attributes
+        .iter()
+        .find(|(found, _)| found == name)
+        .map(|(_, value)| value.as_str())
+        .ok_or_else(|| anyhow!("the IPMI's {tag} has no {name}"))
 }
 
 /// `xml`, the BMC's answer to `LOCK_UPLOAD_FW.XML`: whether the lock is this session's, its `LOCK_FW_UPLOAD`'s `RES`
@@ -336,7 +401,10 @@ pub fn uploaded(page: &str) -> Uploaded {
     if page.contains(VERSIONS) && page.contains(UPDATE_CGI) {
         return Uploaded::Taken;
     }
-    REFUSALS.iter().find(|refusal| page.contains(refusal.says)).map_or(Uploaded::Neither, |refusal| Uploaded::Refused(*refusal))
+    REFUSALS
+        .iter()
+        .find(|refusal| page.contains(refusal.says))
+        .map_or(Uploaded::Neither, |refusal| Uploaded::Refused(*refusal))
 }
 
 /// What main_fw_check_version's Start Upgrade posts to oem_firmware_update.cgi at `at`, through Prototype's
@@ -356,7 +424,8 @@ pub fn progress_body(at: i64) -> String {
 pub fn update_state(inventory: &serde_json::Value) -> (bool, String) {
     let state = inventory["Status"]["State"].as_str();
     let status = inventory["UpdateStatus"].as_str();
-    let under_way = state == Some("Updating") || status.is_some_and(|status| matches!(status, "ReadyToUpdate" | "UpdateProgress") || status.ends_with('%'));
+    let under_way = state == Some("Updating")
+        || status.is_some_and(|status| matches!(status, "ReadyToUpdate" | "UpdateProgress") || status.ends_with('%'));
     let quoted = |value: Option<&str>| value.map_or("not given".to_string(), |value| format!("{value:?}"));
     (under_way, format!("its Status.State {}, its UpdateStatus {}", quoted(state), quoted(status)))
 }
@@ -370,7 +439,9 @@ pub fn plan(checked: &Checked, url: &str, timing: &Timing) -> Vec<String> {
     let scripts: Vec<&str> = checked.scripts.iter().map(|(path, _)| path.as_str()).collect();
     let pages: Vec<String> = checked.pages.iter().map(|(page, _)| format!("{redirect}{page}")).collect();
     vec![
-        format!("1. the lock: {redirect}{UPDATE_PAGE}, then POST {IPMI_CGI} {LOCK}=(0,0)&time_stamp=…, on only if it answers <LOCK_FW_UPLOAD RES=\"1\"/>"),
+        format!(
+            "1. the lock: {redirect}{UPDATE_PAGE}, then POST {IPMI_CGI} {LOCK}=(0,0)&time_stamp=…, on only if it answers <LOCK_FW_UPLOAD RES=\"1\"/>"
+        ),
         format!(
             "2. update mode: {redirect}{TOPMENU_PAGE}, then {redirect}{UPLOAD_PAGE}: the BMC stops its iKVM and other services, and only its restart \
              brings them back, even if the update goes no further"
@@ -382,7 +453,10 @@ pub fn plan(checked: &Checked, url: &str, timing: &Timing) -> Vec<String> {
             checked.bytes.len(),
             REFUSALS.iter().map(|refusal| refusal.page).collect::<Vec<_>>().join(", ")
         ),
-        format!("4. the versions: POST {IPMI_CGI} {VERSIONS}=(0,0)&time_stamp=…, on only if its NEW is {}", checked.version_code),
+        format!(
+            "4. the versions: POST {IPMI_CGI} {VERSIONS}=(0,0)&time_stamp=…, on only if its NEW is {}",
+            checked.version_code
+        ),
         format!(
             "5. the flash's start: POST {UPDATE_CGI} preserve_config=1&preserve_sdr=1&preserve_ssl=1&timeStamp=…: Preserve Configuration, Preserve SDR \
              and Preserve SSL all kept"
@@ -415,12 +489,16 @@ pub fn plan(checked: &Checked, url: &str, timing: &Timing) -> Vec<String> {
 async fn ready(login: &Login, log: &Log) -> Result<bool> {
     let manager = bmc::redfish(login, MANAGER).await?;
     say(log, format!("done GET {MANAGER}: HTTP 200"));
-    let version = manager["FirmwareVersion"].as_str().ok_or_else(|| anyhow!("Redfish's {MANAGER} gives no FirmwareVersion"))?;
+    let version =
+        manager["FirmwareVersion"].as_str().ok_or_else(|| anyhow!("Redfish's {MANAGER} gives no FirmwareVersion"))?;
     let mut ready = true;
     if version == VERSION {
         say(log, format!("ok the BMC runs {version}"));
     } else {
-        say(log, format!("NOT OK the BMC runs {version}, not {VERSION}: this flash is for {VERSION} over {VERSION} alone"));
+        say(
+            log,
+            format!("NOT OK the BMC runs {version}, not {VERSION}: this flash is for {VERSION} over {VERSION} alone"),
+        );
         ready = false;
     }
     match bmc::redfish(login, INVENTORY).await {
@@ -434,7 +512,9 @@ async fn ready(login: &Login, log: &Log) -> Result<bool> {
                 (false, said) => say(log, format!("ok no update is under way: {said}")),
             }
         }
-        Err(error) => say(log, format!("note: whether an update is under way isn't known before the lock, which says: {error:#}")),
+        Err(error) => {
+            say(log, format!("note: whether an update is under way isn't known before the lock, which says: {error:#}"))
+        }
     }
     Ok(ready)
 }
@@ -458,9 +538,22 @@ pub async fn dry_run(login: &Login, image: &Path, firmware: &Firmware, timing: &
     bmc.logout(now()).await?;
     say(log, "done GET /cgi/logout.cgi: signed out");
     let ready = readiness?;
-    say(log, format!("Would, with --write, flash {} onto the BMC at {} as its own web interface does a firmware update, Maintenance > Firmware Update:", checked.name, login.url));
+    say(
+        log,
+        format!(
+            "Would, with --write, flash {} onto the BMC at {} as its own web interface does a firmware update, Maintenance > Firmware Update:",
+            checked.name, login.url
+        ),
+    );
     plan(&checked, &login.url, timing).iter().for_each(|line| say(log, format!("  {line}")));
-    say(log, if ready { "Nothing was written: no update page was opened" } else { "Nothing was written, and --write would start nothing: see NOT OK above" });
+    say(
+        log,
+        if ready {
+            "Nothing was written: no update page was opened"
+        } else {
+            "Nothing was written, and --write would start nothing: see NOT OK above"
+        },
+    );
     Ok(ready)
 }
 
@@ -486,7 +579,9 @@ impl Stage {
                 "Nothing was written. The BMC is in update mode, its iKVM and other services stopped, as its own web interface leaves it after a refusal or \
                  a cancel: only its restart brings them back, Maintenance > Unit Reset in its web interface"
             }
-            Stage::Flashing => "The flash was started: don't restart the BMC nor take the server's power while it may still be writing",
+            Stage::Flashing => {
+                "The flash was started: don't restart the BMC nor take the server's power while it may still be writing"
+            }
         }
     }
 }
@@ -553,16 +648,34 @@ async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Tim
     say(log, "ok the BMC is in update mode, its upload page open");
 
     // 3. The upload, as main_fw_upload's form posts it.
-    let (status, answer) = bmc.submit_file(UPLOAD_CGI, FILE_FIELD, &checked.name, &checked.bytes, timing.upload_within).await?;
-    step(log, &format!("POST {UPLOAD_CGI}, multipart/form-data: {FILE_FIELD} = {}, {} bytes, then CSRF_TOKEN", checked.name, checked.bytes.len()), status);
+    let (status, answer) =
+        bmc.submit_file(UPLOAD_CGI, FILE_FIELD, &checked.name, &checked.bytes, timing.upload_within).await?;
+    step(
+        log,
+        &format!(
+            "POST {UPLOAD_CGI}, multipart/form-data: {FILE_FIELD} = {}, {} bytes, then CSRF_TOKEN",
+            checked.name,
+            checked.bytes.len()
+        ),
+        status,
+    );
     ensure!(status.is_success(), "the BMC answered the upload with HTTP {status}");
     match uploaded(&answer) {
         Uploaded::Taken => *stage = Stage::Uploaded,
         Uploaded::Refused(refusal) => {
-            say(log, format!("NOT OK the BMC refused the image, answering {}: \"{}\" (its CGI: \"{}\")", refusal.page, refusal.says, refusal.why));
+            say(
+                log,
+                format!(
+                    "NOT OK the BMC refused the image, answering {}: \"{}\" (its CGI: \"{}\")",
+                    refusal.page, refusal.says, refusal.why
+                ),
+            );
             return Ok(Flashed::Stopped);
         }
-        Uploaded::Neither => bail!("the BMC answered the upload with a page of {} bytes, neither main_fw_check_version nor a refusal", answer.len()),
+        Uploaded::Neither => bail!(
+            "the BMC answered the upload with a page of {} bytes, neither main_fw_check_version nor a refusal",
+            answer.len()
+        ),
     }
     say(log, "ok the BMC took the image: it answered main_fw_check_version, the image uploaded and not written");
 
@@ -572,7 +685,14 @@ async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Tim
     ensure!(status.is_success(), "the BMC answered {VERSIONS} with HTTP {status}");
     let (new, old) = fw_versions(&xml)?;
     if new != checked.version_code {
-        say(log, format!("NOT OK the BMC reads the image as {}, not {}: not flashed", shown(&new), shown(&checked.version_code)));
+        say(
+            log,
+            format!(
+                "NOT OK the BMC reads the image as {}, not {}: not flashed",
+                shown(&new),
+                shown(&checked.version_code)
+            ),
+        );
         return Ok(Flashed::Stopped);
     }
     say(log, format!("ok the BMC reads the image as {}, its own firmware as {}", shown(&new), shown(&old)));
@@ -582,19 +702,27 @@ async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Tim
             step(log, &format!("POST {UPDATE_CGI} preserve_config=1&preserve_sdr=1&preserve_ssl=1"), status);
             if !status.is_success() || text.contains("BMCReset.cgi") {
                 *stage = Stage::Uploaded;
-                let why = if status.is_success() { "with main_fw_reset, its page that restarts it, as for no image uploaded".to_string() } else { format!("with HTTP {status}") };
+                let why = if status.is_success() {
+                    "with main_fw_reset, its page that restarts it, as for no image uploaded".to_string()
+                } else {
+                    format!("with HTTP {status}")
+                };
                 say(log, format!("NOT OK the BMC didn't start the flash: it answered {why}"));
                 return Ok(Flashed::Stopped);
             }
             say(log, "ok the flash started, Preserve Configuration, Preserve SDR and Preserve SSL all kept");
         }
-        Err(error) => say(log, format!("note: no answer to the flash's start ({error:#}): its progress says whether it started")),
+        Err(error) => {
+            say(log, format!("note: no answer to the flash's start ({error:#}): its progress says whether it started"))
+        }
     }
 
     // 5. The flash, followed as main_fw_upgrade follows it.
     match bmc.visit(UPGRADE_PAGE).await {
         Ok((status, _)) => step(log, &page(UPGRADE_PAGE), status),
-        Err(error) => say(log, format!("note: {UPGRADE_PAGE} didn't open ({error:#}); its progress is asked all the same")),
+        Err(error) => {
+            say(log, format!("note: {UPGRADE_PAGE} didn't open ({error:#}); its progress is asked all the same"))
+        }
     }
     let started = Instant::now();
     let mut last = None;
@@ -614,7 +742,14 @@ async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Tim
             Ok((status, percent)) => {
                 failures = 0;
                 if last != Some(percent) {
-                    say(log, format!("done POST {PROGRESS_CGI} fwtype=0: HTTP {}, the flash at {percent} %, {} s in", status.as_u16(), started.elapsed().as_secs()));
+                    say(
+                        log,
+                        format!(
+                            "done POST {PROGRESS_CGI} fwtype=0: HTTP {}, the flash at {percent} %, {} s in",
+                            status.as_u16(),
+                            started.elapsed().as_secs()
+                        ),
+                    );
                 }
                 last = Some(percent);
                 if percent >= 100 {
@@ -659,12 +794,27 @@ async fn restarted(url: &str, gone: bool, firmware: &Firmware, timing: &Timing, 
         loop {
             tokio::time::sleep(timing.away_every).await;
             if !answers(url, probe).await {
-                say(log, format!("ok the BMC is restarting: it stopped answering {} s after the flash's end", ended.elapsed().as_secs()));
+                say(
+                    log,
+                    format!(
+                        "ok the BMC is restarting: it stopped answering {} s after the flash's end",
+                        ended.elapsed().as_secs()
+                    ),
+                );
                 break;
             }
             if ended.elapsed() > timing.away_within {
-                say(log, format!("NOT OK the BMC still answers {} after the flash's end: it hasn't restarted onto the new firmware", waited(timing.away_within)));
-                say(log, "Restart it, Maintenance > Unit Reset in its web interface, then check it: `x10-ikvm-fix flash --image IMAGE`, without --write, reads what it runs");
+                say(
+                    log,
+                    format!(
+                        "NOT OK the BMC still answers {} after the flash's end: it hasn't restarted onto the new firmware",
+                        waited(timing.away_within)
+                    ),
+                );
+                say(
+                    log,
+                    "Restart it, Maintenance > Unit Reset in its web interface, then check it: `x10-ikvm-fix flash --image IMAGE`, without --write, reads what it runs",
+                );
                 return false;
             }
         }
@@ -712,11 +862,18 @@ pub async fn write(login: &Login, image: &Path, firmware: &Firmware, timing: &Ti
         }
         Ok(Flashed::Lost(last)) => {
             let at = last.map_or("before any progress".to_string(), |percent| format!("at {percent} %"));
-            say(log, format!("note: the BMC stopped answering {at}, {} askings in a row: taken for restarting", timing.progress_failures));
+            say(
+                log,
+                format!(
+                    "note: the BMC stopped answering {at}, {} askings in a row: taken for restarting",
+                    timing.progress_failures
+                ),
+            );
             true
         }
         Ok(Flashed::TimedOut(last)) => {
-            let at = last.map_or("no progress read".to_string(), |percent| format!("its progress last read {percent} %"));
+            let at =
+                last.map_or("no progress read".to_string(), |percent| format!("its progress last read {percent} %"));
             say(log, format!("NOT OK the flash didn't end within {}: {at}", waited(timing.flash_within)));
             say(log, Stage::Flashing.left());
             say(log, recovery(firmware));
@@ -758,7 +915,12 @@ async fn certificate(login: &Login, log: &Log) -> Option<Vec<u8>> {
     match tls::served(&login.url, login.tls.clone()).await {
         Ok(der) => Some(der),
         Err(error) => {
-            say(log, format!("note: the certificate the BMC serves couldn't be read, so isn't compared after the flash: {error:#}"));
+            say(
+                log,
+                format!(
+                    "note: the certificate the BMC serves couldn't be read, so isn't compared after the flash: {error:#}"
+                ),
+            );
             None
         }
     }
@@ -788,7 +950,13 @@ where
 /// same login; each page the patch changes the image's template filled in, and each script the image's by its SHA-256;
 /// the certificate the one served before the flash, `certificate`, if given; signed out. Whether all of it is as it
 /// should be, each check said.
-pub async fn verify(login: &Login, checked: &Checked, certificate: Option<&[u8]>, timing: &Timing, log: &Log) -> Result<bool> {
+pub async fn verify(
+    login: &Login,
+    checked: &Checked,
+    certificate: Option<&[u8]>,
+    timing: &Timing,
+    log: &Log,
+) -> Result<bool> {
     let mut ok = true;
     let mut check = |good: bool, line: String| {
         ok &= good;
@@ -814,8 +982,20 @@ pub async fn verify(login: &Login, checked: &Checked, certificate: Option<&[u8]>
             Ok((status, served)) => {
                 let tags = if status.is_success() { served::fills(template, &served) } else { None };
                 match tags {
-                    Some(tags) => check(true, format!("{page} is the image's, its {tags} tag(s) filled in (GET /cgi/url_redirect.cgi?url_name={page}: HTTP 200)")),
-                    None => check(false, format!("{page} isn't the image's (GET /cgi/url_redirect.cgi?url_name={page}: HTTP {}, {} bytes)", status.as_u16(), served.len())),
+                    Some(tags) => check(
+                        true,
+                        format!(
+                            "{page} is the image's, its {tags} tag(s) filled in (GET /cgi/url_redirect.cgi?url_name={page}: HTTP 200)"
+                        ),
+                    ),
+                    None => check(
+                        false,
+                        format!(
+                            "{page} isn't the image's (GET /cgi/url_redirect.cgi?url_name={page}: HTTP {}, {} bytes)",
+                            status.as_u16(),
+                            served.len()
+                        ),
+                    ),
                 }
             }
             Err(error) => check(false, format!("{page}: {error:#}")),
@@ -828,7 +1008,13 @@ pub async fn verify(login: &Login, checked: &Checked, certificate: Option<&[u8]>
                 if status.is_success() && got == *sha {
                     check(true, format!("{path} is the image's, SHA-256 {sha} (GET {path}: HTTP 200)"));
                 } else {
-                    check(false, format!("{path} isn't the image's: GET {path}: HTTP {}, SHA-256 {got}, not {sha}", status.as_u16()));
+                    check(
+                        false,
+                        format!(
+                            "{path} isn't the image's: GET {path}: HTTP {}, SHA-256 {got}, not {sha}",
+                            status.as_u16()
+                        ),
+                    );
                 }
             }
             Err(error) => check(false, format!("{path}: {error:#}")),
@@ -848,6 +1034,13 @@ pub async fn verify(login: &Login, checked: &Checked, certificate: Option<&[u8]>
         Ok(()) => say(log, "done GET /cgi/logout.cgi: signed out"),
         Err(error) => say(log, format!("note: signing out: {error:#}")),
     }
-    say(log, if ok { format!("The BMC runs {} now, and checks out", checked.name) } else { "The BMC doesn't check out: see NOT OK above".to_string() });
+    say(
+        log,
+        if ok {
+            format!("The BMC runs {} now, and checks out", checked.name)
+        } else {
+            "The BMC doesn't check out: see NOT OK above".to_string()
+        },
+    );
     Ok(ok)
 }
