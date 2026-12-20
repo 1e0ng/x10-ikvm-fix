@@ -155,6 +155,10 @@ BMC_FIRMWARE_ZIP=REDFISH_X10_390_20200717_unsigned.zip cargo test --test real_im
 `tests/preview.rs` has one more test, `the_real_bmc_through_the_preview`, for a BMC that still runs stock 3.90. It
 takes `BMC_URL`, `BMC_USER`, `BMC_PASSWORD`, `BMC_FIRMWARE_ZIP` and, optionally, `BMC_CERT_SHA256`.
 
+CI, in [`.github/workflows/ci.yml`](.github/workflows/ci.yml), checks every push and pull request on GitHub's Linux
+runner: `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked`. The
+three tests that need Supermicro's zip or a real BMC are ignored there, as they are in a plain `cargo test`.
+
 ## How it works
 
 The 32 MiB SPI image has an index at `0x1fc0000`: one `[img]: start length crc32 name` line for each image, each with

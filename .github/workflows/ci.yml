@@ -1,0 +1,23 @@
+# Every push and pull request: the formatting, clippy with warnings denied, and the tests, with Cargo.lock as committed.
+# On GitHub's Linux runner: nothing in the code is macOS's alone. The tests that need Supermicro's zip or a real BMC are
+# #[ignore]d, so they don't run here. tests/ci.rs pins these steps.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
