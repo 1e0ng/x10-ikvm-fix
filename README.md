@@ -142,6 +142,10 @@ on the host.
 - **Not tested:** other X10 boards, browsers other than Safari on macOS, and layouts other than Dvorak. The mechanism
   doesn't depend on the layout.
 
+The code is formatted with rustfmt, as `rustfmt.toml` sets it: run `cargo fmt --all` before a commit, and
+`cargo fmt --all --check` to check. `.git-blame-ignore-revs` lists the commit that only formatted it, for
+`git blame --ignore-revs-file .git-blame-ignore-revs`.
+
 Run the tests with `cargo test`; they use synthetic images laid out as 3.90's. To run them on the real image too:
 
 ```

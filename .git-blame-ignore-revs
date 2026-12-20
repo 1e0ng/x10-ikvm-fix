@@ -1,0 +1,5 @@
+# Commits that only reformatted the code, for `git blame --ignore-revs-file .git-blame-ignore-revs`
+# (GitHub's blame view skips them by itself).
+
+# Format the code with rustfmt, nothing else (rustfmt.toml, 20 Dec 2026)
+13d9d905454e0df10f4dbb76b698aacee51d578b
