@@ -20,7 +20,7 @@ use x10_ikvm_fix::{commands, live};
 #[derive(Parser)]
 #[command(
     version,
-    about = "Fixes the iKVM/HTML5 console of Supermicro X10 BMCs on ATEN's firmware 3.90: keys by their place on the keyboard, and a picture that fits"
+    about = "Fixes the iKVM/HTML5 console of Supermicro X10 BMCs on ATEN's firmware 3.90: keys by their place on the keyboard, and a picture that fits, on a phone too"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -70,7 +70,8 @@ enum Command {
         out: PathBuf,
     },
     /// Puts the patched console in front of the real BMC, nothing flashed: a proxy on --listen that serves the patched
-    /// files, made from --firmware, in place of the BMC's own, each only where the BMC's is 3.90's.
+    /// files, made from --firmware, in place of the BMC's own, each only where the BMC's is 3.90's, or an earlier
+    /// version's of this tool.
     Preview {
         /// REDFISH_X10_390_20200717_unsigned.zip, or the .bin in it: the patched files are made from it.
         #[arg(long, value_name = "FILE")]

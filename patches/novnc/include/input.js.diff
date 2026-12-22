@@ -106,3 +106,40 @@
          ['focused',    'rw', 'bool'], // Capture and send key events
 +        ['positional', 'rw', 'bool'], // Send keys by where they are (KeyboardEvent.code), not by character
  
+@@ -197,2 +272,16 @@
+             this._doubleClickTimer = null;
++        },
++
++        // Where e is on the server's screen. On a phone (x10-ikvm-fix; display.js, Display.fit) by the picture as it
++        // is shown, whose scale is the window's: Util.getEventPosition goes by the scale Preference chose, and stops
++        // at the canvas's own width before it scales, so a finger that slid off the picture went past its edge
++        _position: function (e) {
++            if (!Display.phoneWindow()) {
++                return Util.getEventPosition(e, this._target, this._scale);
++            }
++            var canvas = this._target, box = canvas.getBoundingClientRect();
++            var finger = e.changedTouches ? e.changedTouches[0] : e;
++            var x = finger.clientX - box.left, y = finger.clientY - box.top;
++            var pixel = Display.pixel(x, y, box.width, box.height, canvas.width, canvas.height);
++            return {'x': pixel.x, 'y': pixel.y, 'realx': x, 'realy': y};
+         },
+@@ -207,3 +296,3 @@
+             var evt = (e ? e : window.event);
+-            var pos = Util.getEventPosition(e, this._target, this._scale);
++            var pos = this._position(e);
+ 
+@@ -278,3 +367,3 @@
+             var evt = (e ? e : window.event);
+-            var pos = Util.getEventPosition(e, this._target, this._scale);
++            var pos = this._position(e);
+             var wheelData = evt.detail ? evt.detail * -1 : evt.wheelDelta / 40;
+@@ -303,3 +392,3 @@
+             var evt = (e ? e : window.event);
+-            var pos = Util.getEventPosition(e, this._target, this._scale);
++            var pos = this._position(e);
+             if (this._onMouseMove) {
+@@ -315,3 +404,3 @@
+             var evt = (e ? e : window.event);
+-            var pos = Util.getEventPosition(e, this._target, this._scale);
++            var pos = this._position(e);
+ 

@@ -1,6 +1,16 @@
 --- a/novnc/include/display.js
 +++ b/novnc/include/display.js
-@@ -231,5 +231,7 @@
+@@ -67,2 +67,9 @@
+ 
++        // On a phone, the picture is fitted to the window and follows its size: a rotation, the browser's bars
++        // coming and going (x10-ikvm-fix; Display.fit)
++        this._window = Display.phoneWindow();
++        if (this._window) {
++            new ResizeObserver(this._fitWindow.bind(this)).observe(this._window);
++        }
++
+         Util.Debug("User Agent: " + navigator.userAgent);
+@@ -231,5 +238,7 @@
  
 +                    // At the scale chosen, as _rescale sets it, not at 100 %: the page applies the saved
 +                    // scale once, at the first frame (x10-ikvm-fix)
@@ -9,8 +19,72 @@
 -                        canvas.style.width = width + 'px';
 +                        canvas.style.width = Math.round(this._scale * width) + 'px';
                      }
-@@ -237,3 +239,3 @@
+@@ -237,3 +246,6 @@
                          canvas.height = height;
 -                        canvas.style.height = height + 'px';
 +                        canvas.style.height = Math.round(this._scale * height) + 'px';
++                    }
++                    if (this._window) {
++                        this._fitWindow();
                      }
+@@ -556,3 +568,23 @@
+         // Private Methods
++        // Puts the server's screen in the phone's window as Display.fit has it, at the scale that is
++        _fitWindow: function () {
++            var fit = Display.fit(this._fb_width, this._fb_height,
++                                  this._window.clientWidth, this._window.clientHeight, Display.TOOLBAR);
++            var style = this._target.style;
++
++            this._scale = fit.scale;
++            style.left = fit.left + 'px';
++            style.top = fit.top + 'px';
++            style.width = fit.scale * this._fb_width + 'px';
++            style.height = fit.scale * this._fb_height + 'px';
++            this._window.className = fit.beside ? 'beside' : '';
++        },
++
+         _rescale: function (factor) {
++            if (this._window) {
++                // On a phone, whatever scale is asked for: Preference's is for a desktop's window
++                this._fitWindow();
++                return;
++            }
++
+             this._scale = factor;
+@@ -686,2 +718,36 @@
+ 
++    // The console on a phone (x10-ikvm-fix). The iKVM page gives <html> the class "phone" where a finger is the pointer,
++    // on a phone or a tablet, and lays #ikvm_window over the whole of the browser's window, inside its bars.
++
++    // What the toolbar's buttons take of the window, across: 44 px, a fingertip, and 3 px on each side. The page's too
++    Display.TOOLBAR = 50;
++
++    // The element that fills a phone's window; null on a desktop
++    Display.phoneWindow = function () {
++        return document.querySelector('.phone #ikvm_window');
++    };
++
++    // Where the server's screen, width by height, goes in a window of windowWidth by windowHeight: whole, as large as it
++    // can be with its proportions kept, and clear of the toolbar, a strip of the window along the top, or down the right
++    // side, beside the picture, whichever leaves the picture larger
++    Display.fit = function (width, height, windowWidth, windowHeight, toolbar) {
++        var under = Math.min(windowWidth / width, (windowHeight - toolbar) / height);
++        var beside = Math.min((windowWidth - toolbar) / width, windowHeight / height);
++
++        if (beside > under) {
++            return { 'scale': beside, 'beside': true,
++                     'left': (windowWidth - toolbar - beside * width) / 2, 'top': (windowHeight - beside * height) / 2 };
++        }
++        return { 'scale': under, 'beside': false, 'left': (windowWidth - under * width) / 2, 'top': toolbar };
++    };
++
++    // The server's pixel under a finger x and y from the top left corner of the picture, which is shown shownWidth by
++    // shownHeight: the nearest one of the picture's, for a finger that slid off it
++    Display.pixel = function (x, y, shownWidth, shownHeight, width, height) {
++        var under = function (at, shown, size) {
++            return Math.max(0, Math.min(size - 1, Math.floor(at * size / shown)));
++        };
++        return { 'x': under(x, shownWidth, width), 'y': under(y, shownHeight, height) };
++    };
++
+     // Class Methods

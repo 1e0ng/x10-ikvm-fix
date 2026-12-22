@@ -1,0 +1,14 @@
+--- a/page/man_ikvm_html5_bootstrap.www
++++ b/page/man_ikvm_html5_bootstrap.www
+@@ -29,3 +29,5 @@
+   <body style="margin: 0px;">
+-    <div class="container">
++    <!-- x10-ikvm-fix: no Bootstrap "container" here nor "jumbotron" below, whose fixed
++         1170 px width and 60 px padding put the console right of the window's left edge and cut off its right side -->
++    <div>
+ 
+@@ -165,3 +167,3 @@
+       <!-- Main component for a primary marketing message or call to action -->
+-      <div class="jumbotron">
++      <div>
+           <div id="noVNC_container">

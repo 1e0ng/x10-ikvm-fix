@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<!-- A stand-in for 3.90's iKVM page, for tests/phone.rs (x10_ikvm_fix::testing::stand_in): all ours, but for the few lines
+     of 3.90's that the page's diffs carry, which the test puts where a line here starts with "@@". As 3.90's: a toolbar
+     whose menu folds, the console's canvas in a table, dialogs. console.js stands in for the scripts. -->
+<html>
+  <head>
+    <meta content="width=device-width" name="viewport">
+    <style>
+      /* As far as the patch has to do with them, the rules of 3.90's stylesheets, Bootstrap's and the keyboard's */
+      * { box-sizing: border-box; }
+      .container { width: 1170px; margin: 0 auto; padding: 0 15px; }
+      .jumbotron { padding: 48px 60px; }
+      .navbar { min-height: 50px; border: 1px solid; }
+      .navbar a { display: block; line-height: 20px; }
+      .navbar-nav > li { float: left; }
+      .collapse, .modal, .dropdown-menu { display: none; }
+      .collapse.in, .open > .dropdown-menu { display: block; }
+      .dropdown-menu { position: absolute; }
+      @media (min-width: 768px) { .navbar-toggle { display: none; } .navbar-collapse { display: block !important; } }
+      #keyboardInputMaster { position: absolute; z-index: 1010; background: #ddd; }
+      #keyboardInputMaster strong { display: inline-block; }
+    </style>
+    <script src="/novnc/include/util.js"></script>
+@@ the head's end
+@@ the body's start, and Bootstrap's container
+      <table><tr><td>
+        <nav class="navbar">
+          <div class="container-fluid"><div class="navbar-header">
+            <button class="navbar-toggle">Menu</button><b class="navbar-brand">iKVM</b></div>
+          <div class="navbar-collapse collapse" id="navbar"><ul class="navbar-nav">
+            <li><a data-toggle="dropdown">Keyboard</a><ul class="dropdown-menu"><li><a>Show</a></li></ul></li>
+            <li><a data-toggle="dropdown">Media</a><ul class="dropdown-menu"><li><a>Mount</a></li></ul></li>
+            <li><a data-toggle="dropdown">Record</a><ul class="dropdown-menu"><li><a>Start</a></li></ul></li>
+            <li><a data-toggle="dropdown">Macro</a><ul class="dropdown-menu"><li><a>Tab</a></li></ul></li>
+            <li><a data-toggle="dropdown">Options</a><ul class="dropdown-menu"><li><a>Scale</a></li></ul></li>
+            <li><a data-toggle="dropdown">Users</a><ul class="dropdown-menu"><li><a>List</a></li></ul></li>
+            <li><a data-toggle="dropdown">Capture</a><ul class="dropdown-menu"><li><a>Shot</a></li></ul></li>
+            <li id="power"><a data-toggle="dropdown">Power</a>
+              <ul class="dropdown-menu"><li><a>On</a></li><li><a>Off</a></li><li><a id="reset">Reset</a></li></ul>
+            </li>
+          </ul></div>
+        </div></nav>
+      </td></tr><tr><td>
+@@ Bootstrap's jumbotron, around the canvas
+            <canvas id="noVNC_canvas"></canvas>
+          </div>
+      </div>
+      </td></tr></table>
+    </div>
+
+    <script>Util.load_scripts();</script>
+@@ before the dialog that the browser can't record the picture
+    <div class="modal" id="VideoRecordingModal">
+      <div><p>No recording in this browser</p></div><!-- a comment within, as in 3.90's -->
+    </div>
+@@ after it
+    <div class="modal" id="UserListModal"><p>Another dialog, which stays</p></div>
+    <input type="hidden" id="entry_value" value="$(SID)">
+  </body>
+</html>

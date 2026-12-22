@@ -1,0 +1,39 @@
+// A stand-in for 3.90's display.js, for tests/phone.rs (x10_ikvm_fix::testing::stand_in): all ours, but for the few lines
+// of 3.90's that the file's diffs carry, which the test puts where a line here starts with "@@". What it does for the
+// picture is what noVNC's does: the canvas has the server's size, and is shown at the scale chosen.
+var Display;
+
+(function () {
+    Display = function (defaults) {
+        Util.set_defaults(this, defaults, { scale: 1 });
+@@ the constructor, once it has its canvas
+        this.resize(240, 20);
+    };
+
+    Display.prototype = {
+        resize: function (width, height) {
+            [this._fb_width, this._fb_height] = [width, height];
+            this._rescale(this._scale);
+            this._sizeCanvas(this._target, width, height);
+        },
+
+        set_scale: function (scale) { this._rescale(scale); },
+
+        _sizeCanvas: function (canvas, width, height) {
+            if (canvas.width !== width || canvas.height !== height) {
+@@ the canvas's width
+                    if (height !== canvas.height) {
+@@ and its height
+            }
+        },
+
+@@ _rescale
+            var style = this._target.style;
+            style.width = Math.round(factor * this._fb_width) + 'px';
+            style.height = Math.round(factor * this._fb_height) + 'px';
+        }
+    };
+
+    Util.make_properties(Display, [['target'], ['scale']]);
+@@ before the class's methods
+})();

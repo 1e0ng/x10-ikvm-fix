@@ -2,15 +2,17 @@
 //! here apart from the crate's own writer; a kernel whose MTD table is 3.90's, as a gzip'd uImage; the 32 MiB image
 //! around them, with its index and ATEN's footer; a zip holding it; a keymap of a US keyboard, as ast2100.js writes
 //! one; and a firmware to patch it all, as [`crate::patch::X10_390`] patches 3.90. None of it is the vendor's: each
-//! file in these images is made up here, and the keymap is written from the standards it follows.
+//! file in these images is made up here, and the keymap is written from the standards it follows. And stand-ins for the
+//! files 3.90's own diffs change ([`stand_in`]), so that a browser can run those diffs' lines without the vendor's.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Write;
 
 use flate2::Compression;
 
+use crate::diff::{Diff, Line};
 use crate::image::{self, Entry, Footer, INDEX_AT, Index, SIZE};
-use crate::patch::{Firmware, Patch, X10_390};
+use crate::patch::{Earlier, Firmware, Patch, X10_390};
 
 /// 3.90's partitions, as its kernel's table gives them: name, offset, size.
 pub const PARTITIONS: [(&str, u32, u32); 7] = [
@@ -477,11 +479,14 @@ pub fn zip(name: &str, bytes: &[u8]) -> Vec<u8> {
     zip
 }
 
-/// The synthetic iKVM page, before the patch and after: Bootstrap's container around the console, then none.
+/// The synthetic iKVM page, before the patch and after: Bootstrap's container around the console, then our own.
 pub const PAGE: &str = "<body style=\"margin: 0px;\">\n<div class=\"container\">\n<canvas id=\"noVNC_canvas\"></canvas>\n</div>\n<input type=\"hidden\" id=\"entry_value\" value=\"$(SID)\">\n</body>\n";
-pub const PAGE_PATCHED: &str = "<body style=\"margin: 0px;\">\n<div>\n<canvas id=\"noVNC_canvas\"></canvas>\n</div>\n<input type=\"hidden\" id=\"entry_value\" value=\"$(SID)\">\n</body>\n";
+pub const PAGE_PATCHED: &str = "<body style=\"margin: 0px;\">\n<div id=\"ikvm_window\">\n<canvas id=\"noVNC_canvas\"></canvas>\n</div>\n<input type=\"hidden\" id=\"entry_value\" value=\"$(SID)\">\n</body>\n";
 /// The diff from [`PAGE`] to [`PAGE_PATCHED`], as `diff -U1` writes it.
-pub const PAGE_DIFF: &str = "--- a/page/man_ikvm_html5_bootstrap.www\n+++ b/page/man_ikvm_html5_bootstrap.www\n@@ -1,3 +1,3 @@\n <body style=\"margin: 0px;\">\n-<div class=\"container\">\n+<div>\n <canvas id=\"noVNC_canvas\"></canvas>\n";
+pub const PAGE_DIFF: &str = "--- a/page/man_ikvm_html5_bootstrap.www\n+++ b/page/man_ikvm_html5_bootstrap.www\n@@ -1,3 +1,3 @@\n <body style=\"margin: 0px;\">\n-<div class=\"container\">\n+<div id=\"ikvm_window\">\n <canvas id=\"noVNC_canvas\"></canvas>\n";
+/// The diff an earlier version, 0.0.1, made of [`PAGE`], and the page it gave: with a line more than the patch's.
+pub const PAGE_EARLIER_DIFF: &str = "--- a/page/man_ikvm_html5_bootstrap.www\n+++ b/page/man_ikvm_html5_bootstrap.www\n@@ -1,3 +1,4 @@\n <body style=\"margin: 0px;\">\n-<div class=\"container\">\n+<!-- no container -->\n+<div>\n <canvas id=\"noVNC_canvas\"></canvas>\n";
+pub const PAGE_EARLIER: &str = "<body style=\"margin: 0px;\">\n<!-- no container -->\n<div>\n<canvas id=\"noVNC_canvas\"></canvas>\n</div>\n<input type=\"hidden\" id=\"entry_value\" value=\"$(SID)\">\n</body>\n";
 /// The synthetic keyboard script before the patch; its patch adds the real patch's table after its first line.
 pub const KEYBOARD: &str = "var kbdUtil = (function() {\n    \"use strict\";\n    return {};\n})();\n";
 
@@ -491,6 +496,71 @@ pub fn insertion(path: &str, file: &str, after: usize, text: &str) -> String {
     let line = file.lines().nth(after - 1).expect("the file has the line to insert after");
     let added: String = text.lines().map(|line| format!("+{line}\n")).collect();
     format!("--- a/{path}\n+++ b/{path}\n@@ -{after},1 +{after},{} @@\n {line}\n{added}", text.lines().count() + 1)
+}
+
+/// A stand-in for a file of the vendor's, on which `diffs`, all of that file, apply as they do to it: the lines they
+/// keep and remove, each on its own line number, and `scaffold` around them, text of our own, a piece of it for each
+/// stretch of lines the diffs say nothing of, in order, filled up with empty lines. A line of the scaffold that starts
+/// with `@@` ends a piece: the diffs' lines go there.
+///
+/// So a test runs the very lines of the patch, with none of the vendor's but the few the diffs carry.
+pub fn stand_in(diffs: &[Diff], scaffold: &str) -> String {
+    let mut carried: BTreeMap<usize, &str> = BTreeMap::new();
+    for hunk in diffs.iter().flat_map(|diff| &diff.hunks) {
+        let olds = hunk.lines.iter().filter_map(|line| match line {
+            Line::Context(text) | Line::Removed(text) => Some(text.as_str()),
+            Line::Added(_) => None,
+        });
+        for (number, text) in (hunk.old_start..).zip(olds) {
+            let other = carried.insert(number, text);
+            assert!(other.is_none_or(|other| other == text), "line {number} is another in another of the diffs");
+        }
+    }
+    let mut pieces = vec![Vec::new()];
+    for line in scaffold.lines() {
+        if line.starts_with("@@") {
+            pieces.push(Vec::new());
+        } else {
+            pieces.last_mut().expect("a piece").push(line);
+        }
+    }
+    let mut pieces = pieces.into_iter();
+    let mut file: Vec<&str> = Vec::new();
+    for (&number, text) in &carried {
+        if file.len() + 1 < number {
+            let piece = pieces.next().expect("a piece of the scaffold for each stretch between the diffs' lines");
+            file.extend(piece);
+            assert!(
+                file.len() < number,
+                "the scaffold's piece before line {number} is {} too long",
+                file.len() + 1 - number
+            );
+            file.resize(number - 1, "");
+        }
+        file.push(text);
+    }
+    file.extend(pieces.next().expect("a last piece, after the diffs' lines"));
+    assert!(pieces.next().is_none(), "the scaffold has more pieces than there are stretches between the diffs' lines");
+    file.join("\n") + "\n"
+}
+
+/// `template`, a page's, as the BMC serves it: each `$(TAG)` filled in as its CGI fills it, a value of one line each, the
+/// session's for `$(SID)`; and its CSRF script put before `</body>`, as the CGI puts it.
+pub fn as_served(template: &str) -> String {
+    let mut page = String::new();
+    let mut rest = template;
+    while let Some(start) = rest.find("$(") {
+        let end = start + rest[start..].find(')').expect("a tag's end");
+        page.push_str(&rest[..start]);
+        page.push_str(match &rest[start + 2..end] {
+            "SID" => "c2Vzc2lvbi12YWx1ZQ==",
+            "TAG_DISABLE_VM_ACK" => "dropdown",
+            _ => "",
+        });
+        rest = &rest[end + 1..];
+    }
+    page.push_str(rest);
+    page.replace("</body>", "<script>SmcCsrfInsert (\"CSRF_TOKEN\", \"a-csrf-token\");</script></body>")
 }
 
 /// The real patch's key table, and the function and exports around it: every line X10_390's diff adds to keyboard.js.
@@ -539,6 +609,7 @@ pub fn patch_of(path: &'static str, original: &str, diff: String, what: &'static
         original: leak(crate::sha256(original.as_bytes())),
         diff,
         patched: leak(crate::sha256(patched.as_bytes())),
+        earlier: &[],
         what,
     }
 }
@@ -553,9 +624,12 @@ pub fn keyboard_patched() -> String {
 }
 
 /// A firmware for `bin`, the synthetic image, held in `zip`: its patch adds the real key table to the synthetic
-/// keyboard script ([`keyboard_patched`]) and takes the page's container away ([`PAGE_DIFF`]), each original known by
-/// its SHA-256 as 3.90's are, and each result by its SHA-256 too.
+/// keyboard script ([`keyboard_patched`]) and takes the page's container away ([`PAGE_DIFF`]), as an earlier version did
+/// another way ([`PAGE_EARLIER_DIFF`]), each original known by its SHA-256 as 3.90's are, and each result by its SHA-256
+/// too.
 pub fn firmware(bin: &[u8], zip: &[u8]) -> Firmware {
+    let earlier =
+        Earlier { version: "0.0.1", diff: PAGE_EARLIER_DIFF, patched: leak(crate::sha256(PAGE_EARLIER.as_bytes())) };
     let patches: Vec<Patch> = vec![
         patch_of(
             "/novnc/include/keyboard.js",
@@ -563,7 +637,15 @@ pub fn firmware(bin: &[u8], zip: &[u8]) -> Firmware {
             insertion("novnc/include/keyboard.js", KEYBOARD, 2, &keyboard_added()),
             "the key table",
         ),
-        patch_of("/page/man_ikvm_html5_bootstrap.www", PAGE, PAGE_DIFF.to_string(), "the page without its container"),
+        Patch {
+            earlier: Box::leak(Box::new([earlier])),
+            ..patch_of(
+                "/page/man_ikvm_html5_bootstrap.www",
+                PAGE,
+                PAGE_DIFF.to_string(),
+                "the page without its container",
+            )
+        },
     ];
     Firmware {
         name: "a test firmware laid out as 3.90",

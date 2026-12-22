@@ -1,0 +1,16 @@
+--- a/novnc/include/display.js
++++ b/novnc/include/display.js
+@@ -231,5 +231,7 @@
+ 
++                    // At the scale chosen, as _rescale sets it, not at 100 %: the page applies the saved
++                    // scale once, at the first frame (x10-ikvm-fix)
+                     if (canvas.width !== width) {
+                         canvas.width = width;
+-                        canvas.style.width = width + 'px';
++                        canvas.style.width = Math.round(this._scale * width) + 'px';
+                     }
+@@ -237,3 +239,3 @@
+                         canvas.height = height;
+-                        canvas.style.height = height + 'px';
++                        canvas.style.height = Math.round(this._scale * height) + 'px';
+                     }

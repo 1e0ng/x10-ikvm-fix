@@ -185,6 +185,30 @@ impl Diff {
         Ok(result)
     }
 
+    /// The diff that undoes this one: what it added removed, what it removed added, and each hunk where this one left it.
+    pub fn reversed(&self) -> Diff {
+        let hunks = self
+            .hunks
+            .iter()
+            .map(|hunk| Hunk {
+                old_start: hunk.new_start,
+                old_count: hunk.new_count,
+                new_start: hunk.old_start,
+                new_count: hunk.old_count,
+                lines: hunk
+                    .lines
+                    .iter()
+                    .map(|line| match line {
+                        Line::Context(text) => Line::Context(text.clone()),
+                        Line::Removed(text) => Line::Added(text.clone()),
+                        Line::Added(text) => Line::Removed(text.clone()),
+                    })
+                    .collect(),
+            })
+            .collect();
+        Diff { path: self.path.clone(), hunks }
+    }
+
     /// Every line the diff adds, in order, each with its newline: our own text, as a reader of the patch sees it.
     pub fn added(&self) -> String {
         self.hunks

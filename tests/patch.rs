@@ -1,9 +1,10 @@
 //! The patch (src/patch.rs) on an image laid out as 3.90's, its firmware known by SHA-256 as 3.90's is
 //! (src/testing.rs): loaded from its zip or alone, refused if it isn't the firmware's own, patched by its diffs, and
 //! compared with the original byte range by byte range; what the BMC serves against the image's files
-//! (src/served.rs); and 3.90's own four diffs, which carry our lines and only a few of the vendor's, for context.
+//! (src/served.rs); 3.90's own four diffs, and version 0.1.0's, which carry our lines and only a few of the vendor's,
+//! for context; and the stand-ins those diffs apply to, with none of the vendor's lines but these (src/testing.rs).
 
-use x10_ikvm_fix::diff::Diff;
+use x10_ikvm_fix::diff::{Diff, Hunk, Line};
 use x10_ikvm_fix::image::Image;
 use x10_ikvm_fix::patch::{Firmware, X10_390, build, differing, load, outside_of, patched_files};
 use x10_ikvm_fix::served::{self, Verdict};
@@ -103,6 +104,66 @@ fn a_diff_that_gives_another_file_than_the_patchs_builds_nothing() {
     );
 }
 
+/// The patch's diff of 3.90's file at `path`.
+fn diff(path: &str) -> Diff {
+    X10_390.patches.iter().find(|patch| patch.path == path).unwrap().parsed().unwrap()
+}
+
+#[test]
+fn the_dialog_that_the_browser_cant_record_the_picture_goes_between_two_lines_of_ours_not_through_the_diff() {
+    let page = diff("/page/man_ikvm_html5_bootstrap.www");
+    let [.., open, close] = &page.hunks[..] else { panic!("{} hunks", page.hunks.len()) };
+    // The vendor's lines the two hunks carry: the comments before the dialog and after it, and none of the dialog.
+    let carried = |hunk: &Hunk| -> Vec<Line> {
+        hunk.lines.iter().filter(|line| !matches!(line, Line::Added(_))).cloned().collect()
+    };
+    let context = |text: &str| Line::Context(text.into());
+    assert_eq!(carried(open), [context(""), context("<!-- Warning Modal of Video Recording -->")]);
+    assert_eq!(carried(close), [context("<!-- End of Warning Modal of Video Recording -->"), context("")]);
+    assert_eq!(open.lines[open.lines.len() - 2..], [Line::Added("<template>".into()), carried(open)[1].clone()]);
+    assert_eq!(close.lines[..2], [carried(close)[0].clone(), Line::Added("</template>".into())]);
+    for word in ["VideoRecordingModal", "modal"] {
+        assert!(!page.carried().contains(word), "the diff carries the dialog's {word}");
+    }
+}
+
+#[test]
+fn version_0_1_0_is_known_by_its_own_diffs_of_the_same_files() {
+    let changed: Vec<&str> =
+        X10_390.patches.iter().filter(|patch| !patch.earlier.is_empty()).map(|patch| patch.path).collect();
+    assert_eq!(
+        changed,
+        ["/novnc/include/input.js", "/novnc/include/display.js", "/page/man_ikvm_html5_bootstrap.www"],
+        "keyboard.js is as it was"
+    );
+    for patch in X10_390.patches {
+        for earlier in patch.earlier {
+            assert_eq!(earlier.version, "0.1.0");
+            assert_eq!(format!("/{}", Diff::parse(earlier.diff).unwrap().path), patch.path);
+            assert_eq!(earlier.patched.len(), 64);
+            assert!(earlier.patched != patch.patched && earlier.patched != patch.original, "{}", patch.path);
+        }
+    }
+}
+
+#[test]
+fn a_stand_in_has_the_diffs_lines_at_their_numbers_and_ours_around_them() {
+    let diff =
+        Diff::parse("--- a/x\n+++ b/x\n@@ -3,3 +3,3 @@\n three\n-four\n+FOUR\n five\n@@ -8 +8,2 @@\n eight\n+more\n");
+    let diffs = [diff.unwrap()];
+    let file = testing::stand_in(&diffs, "ours\n@@ here\nmore of ours\n@@ and here\nthe last of ours\n");
+    assert_eq!(file, "ours\n\nthree\nfour\nfive\nmore of ours\n\neight\nthe last of ours\n");
+    let patched = diffs[0].apply(&file).unwrap();
+    assert_eq!(patched, "ours\n\nthree\nFOUR\nfive\nmore of ours\n\neight\nmore\nthe last of ours\n");
+}
+
+#[test]
+#[should_panic(expected = "the scaffold's piece before line 3 is 1 too long")]
+fn a_scaffold_that_doesnt_fit_between_the_diffs_lines_is_refused() {
+    let diff = Diff::parse("--- a/x\n+++ b/x\n@@ -3 +3,2 @@\n three\n+more\n").unwrap();
+    testing::stand_in(&[diff], "one\ntwo\nthree\n@@ here\nthe last\n");
+}
+
 #[test]
 fn the_390_patch_is_four_diffs_of_390s_own_files_each_known_before_and_after_by_its_sha256() {
     assert_eq!(X10_390.patches.len(), 4);
@@ -118,7 +179,6 @@ fn the_390_patch_is_four_diffs_of_390s_own_files_each_known_before_and_after_by_
         let diff = patch.parsed().unwrap();
         assert_eq!(format!("/{}", diff.path), patch.path);
     }
-    let diff = |path: &str| X10_390.patches.iter().find(|patch| patch.path == path).unwrap().parsed().unwrap();
     let page = diff("/page/man_ikvm_html5_bootstrap.www");
     assert_eq!(
         page.carried().lines().filter(|line| line.contains("class=")).collect::<Vec<_>>(),
@@ -131,9 +191,11 @@ fn the_390_patch_is_four_diffs_of_390s_own_files_each_known_before_and_after_by_
     let display = diff("/novnc/include/display.js").added();
     assert!(display.contains("canvas.style.width = Math.round(this._scale * width) + 'px';"));
     assert!(display.contains("canvas.style.height = Math.round(this._scale * height) + 'px';"));
+    assert!(display.contains("Display.fit = function (width, height, windowWidth, windowHeight, toolbar) {"));
     let input = diff("/novnc/include/input.js").added();
     assert!(input.contains("'positional': WebUtil.readSetting('kbd_positional', 'on') !== 'off'"));
     assert!(input.contains("['positional', 'rw', 'bool']"));
+    assert!(input.contains("Display.pixel(x, y, box.width, box.height, canvas.width, canvas.height)"));
     let keyboard = diff("/novnc/include/keyboard.js").added();
     assert!(keyboard.contains("usKeysymForCode : usKeysymForCode,"));
 }
@@ -144,7 +206,7 @@ fn longest_carried_run(diff: &Diff) -> usize {
     for hunk in &diff.hunks {
         let mut run = 0;
         for line in &hunk.lines {
-            run = if matches!(line, x10_ikvm_fix::diff::Line::Added(_)) { 0 } else { run + 1 };
+            run = if matches!(line, Line::Added(_)) { 0 } else { run + 1 };
             longest = longest.max(run);
         }
     }
@@ -156,18 +218,17 @@ fn the_diffs_carry_only_a_few_of_the_vendors_lines_for_context() {
     let mut carried = 0;
     let mut added = 0;
     for patch in X10_390.patches {
+        let earlier = patch.earlier.iter().map(|earlier| Diff::parse(earlier.diff).unwrap());
+        for diff in std::iter::once(patch.parsed().unwrap()).chain(earlier) {
+            let run = longest_carried_run(&diff);
+            assert!(run <= 3, "{}: {run} of the vendor's lines in a row", patch.path);
+        }
         let diff = patch.parsed().unwrap();
-        assert!(
-            longest_carried_run(&diff) <= 3,
-            "{}: {} of the vendor's lines in a row",
-            patch.path,
-            longest_carried_run(&diff)
-        );
         carried += diff.carried().len();
         added += diff.added().len();
     }
-    assert!(carried < 1_400, "the diffs carry {carried} bytes of the vendor's text");
-    assert!(added > 6_000, "and {added} of ours");
+    assert!(carried < 2_400, "the diffs carry {carried} bytes of the vendor's text");
+    assert!(added > 12_000, "and {added} of ours");
 }
 
 #[test]

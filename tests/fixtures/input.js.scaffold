@@ -1,0 +1,87 @@
+// A stand-in for 3.90's input.js, for tests/phone.rs (x10_ikvm_fix::testing::stand_in): all ours, but for the few lines
+// of 3.90's that the file's diffs carry, which the test puts where a line here starts with "@@".
+var Keyboard, Mouse;
+
+(function () {
+    // No test here presses a key: this much of the keyboard only holds the diffs' lines for it.
+    Keyboard = function (defaults) {
+@@ its defaults
+    };
+
+    Keyboard.prototype = {
+@@ _handleKeyDown
+@@ a keydown
+            }
+        },
+
+        _handleKeyPress: function (e) {
+@@ a keypress
+            }
+        },
+
+@@ _handleKeyUp
+            }
+        },
+
+        _allKeysUp: function () {
+@@ every key let go
+        },
+
+@@ sync
+        }
+    };
+
+    Util.make_properties(Keyboard, [
+@@ its properties
+    ]);
+
+    // The mouse, or a finger: down on the canvas, then moved, then up, wherever that is.
+    Mouse = function (defaults) {
+        Util.set_defaults(this, defaults, { focused: true, scale: 1 });
+    };
+
+    Mouse.prototype = {
+        // Tells the console what the pointer did, and the server's pixel it did it on, and keeps it from the browser
+        _tell: function (event, console_, pos, detail) {
+            console_(pos.x, pos.y, detail);
+            Util.stopEvent(event);
+        },
+
+        _let_go: function () {
+@@ a method's end
+        _handleMouseButton: function (e, down) {
+@@ a button, down or up
+            this._held = down;
+            this._tell(evt, this._onMouseButton, pos, down);
+        },
+
+        _handleMouseWheel: function (e) {
+@@ the wheel
+            this._tell(evt, this._onMouseWheel, pos, wheelData);
+        },
+
+        _handleMouseMove: function (e) {
+@@ a move
+                this._tell(evt, this._onMouseMove, pos);
+            }
+        },
+
+        _handleMouseDisable: function (e) {
+@@ a click
+            if (evt.target === this._target && pos.realx >= 0 && pos.realy >= 0) { Util.stopEvent(evt); }
+        },
+
+        grab: function () {
+            var touch = 'ontouchstart' in document.documentElement, mouse = this;
+            Util.addEvent(this._target, touch ? 'touchstart' : 'mousedown', function (e) { mouse._handleMouseButton(e, 1); });
+            Util.addEvent(this._target, touch ? 'touchmove' : 'mousemove', function (e) { mouse._handleMouseMove(e); });
+            Util.addEvent(window, touch ? 'touchend' : 'mouseup', function (e) {
+                if (mouse._held) { mouse._handleMouseButton(e, 0); }
+            });
+            Util.addEvent(this._target, 'mousewheel', function (e) { mouse._handleMouseWheel(e); });
+            Util.addEvent(document, 'click', function (e) { mouse._handleMouseDisable(e); });
+        }
+    };
+
+    Util.make_properties(Mouse, [['target'], ['focused'], ['scale']]);
+})();

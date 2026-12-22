@@ -1,14 +1,95 @@
 --- a/page/man_ikvm_html5_bootstrap.www
 +++ b/page/man_ikvm_html5_bootstrap.www
-@@ -29,3 +29,5 @@
+@@ -26,2 +26,69 @@
+     <script language="javascript" src="../novnc/include/websock.js"></script>
++    <!-- x10-ikvm-fix: the page on a phone or a tablet, where a finger is the pointer and <html> gets the class
++         "phone"; nothing of it applies to a desktop. display.js's Display.fit puts the server's whole screen in the
++         window, #ikvm_window, and the class "beside" on it where the buttons go beside the picture, not over it: the
++         menu's, and the virtual keyboard's -->
++    <script>
++      if (window.matchMedia('(pointer: coarse)').matches) {
++        document.documentElement.className = 'phone';
++        // Something chosen in the menu closes it, or it would stay over the picture
++        document.addEventListener('click', function (e) {
++          if (e.target.closest('#navbar a:not([data-toggle])')) { $jq('#navbar').collapse('hide'); }
++        });
++      }
++    </script>
++    <style>
++      .phone, .phone body { height: 100%; overflow: hidden; background: #000; }
++      .phone #ikvm_window { position: fixed; top: 0; right: 0; bottom: 0; left: 0; }
++      .phone #noVNC_canvas { position: absolute; touch-action: none; -webkit-user-select: none; user-select: none;
++        -webkit-touch-callout: none; }
++      /* Chrome gives a button the touches that land near it, on the picture's edge too, unless what they land on has a
++         style of its own for a touch */
++      .phone #noVNC_canvas:active { outline: 0; }
++
++      /* The buttons, each 44 px with 3 px around it: Display.TOOLBAR is 50 */
++      .phone .navbar { position: absolute; top: 0; right: 0; z-index: 1000; min-height: 0; margin: 0; border: 0;
++        background: none; }
++      .phone .navbar .container-fluid { padding: 0; }
++      .phone .navbar .navbar-header { float: none; margin: 0; }
++      .phone .navbar .navbar-brand { display: none; }
++      .phone .navbar .navbar-toggle { display: block; float: none; width: 44px; height: 44px; margin: 3px;
++        background: #f8f8f8; }
++      .phone .keyboardInputInitiator { position: absolute; top: 3px; right: 53px; width: 44px; height: 44px;
++        padding: 6px; border: 1px solid #ddd; border-radius: 4px; background: #f8f8f8; object-fit: contain; }
++      .phone .beside .keyboardInputInitiator { top: 53px; right: 3px; }
++
++      /* The menu, folded at any width, over the picture while it is open */
++      .phone .navbar .navbar-collapse { position: absolute; top: 50px; right: 0; width: 270px; margin: 0;
++        max-height: calc(100vh - 50px); max-height: calc(100dvh - 50px); overflow-y: auto !important;
++        background: #f8f8f8; }
++      .phone .beside .navbar-collapse { top: 0; right: 50px; max-height: 100vh; max-height: 100dvh; }
++      .phone .navbar .navbar-collapse.collapse { display: none !important; }
++      .phone .navbar .navbar-collapse.collapse.in { display: block !important; }
++      .phone .navbar .navbar-nav { float: none; margin: 0 -15px; }
++      .phone .navbar .navbar-nav > li { float: none; }
++      .phone .navbar .navbar-nav > li > a { padding: 12px 15px; }
++      .phone .navbar .dropdown-menu { position: static; float: none; margin: 0; padding: 0 0 0 15px; border: 0;
++        background: none; box-shadow: none; }
++      .phone .navbar .dropdown-menu > li > a { padding: 12px 15px; }
++
++      /* The virtual keyboard, across the window's bottom until its X closes it: the arrows and the numbers under the
++         letters where the window is upright, or its keys would be too small for a finger */
++      .phone #keyboardInputMaster { position: fixed !important; top: auto !important; bottom: 0; left: 0 !important;
++        box-sizing: border-box; width: 100%; }
++      .phone #keyboardInputMaster, .phone #keyboardInputMaster * { font-size: 3.8vw; font-size: min(3.8vw, 16px); }
++      .phone .beside ~ #keyboardInputMaster, .phone .beside ~ #keyboardInputMaster * { font-size: 2.1vw;
++        font-size: min(2.1vw, 16px); }
++      .phone #keyboardInputMaster, .phone #keyboardInputMaster > *, .phone #keyboardInputMaster > thead > tr,
++      .phone #keyboardInputMaster > thead > tr > th { display: block; }
++      .phone #keyboardInputMaster > tbody > tr { display: flex; flex-wrap: wrap; justify-content: space-between; }
++      .phone #keyboardInputMaster > tbody > tr > td:first-child { flex: 1 0 auto; }
++      .phone #keyboardInputMaster tbody tr td table tbody tr td { height: 1.5em; }
++      .phone #keyboardInputMaster thead tr th strong { width: 44px; height: 30px; line-height: 30px;
++        text-align: center; }
++      .phone #keyboardInputMaster thead tr th small, .phone #keyboardInputMaster thead tr th big { display: none; }
++
++      /* Preference's scale is for a desktop: here the picture is always as large as the window shows it whole */
++      .phone .panel:has(#sliderDisplayScale) { display: none; }
++    </style>
+   </head>
+@@ -29,3 +96,5 @@
    <body style="margin: 0px;">
 -    <div class="container">
 +    <!-- x10-ikvm-fix: no Bootstrap "container" here nor "jumbotron" below, whose fixed
 +         1170 px width and 60 px padding put the console right of the window's left edge and cut off its right side -->
-+    <div>
++    <div id="ikvm_window">
  
-@@ -165,3 +167,3 @@
+@@ -165,3 +234,3 @@
        <!-- Main component for a primary marketing message or call to action -->
 -      <div class="jumbotron">
 +      <div>
            <div id="noVNC_container">
+@@ -188,2 +257,6 @@
+ 
++<!-- x10-ikvm-fix: a browser keeps what a <template> holds out of the page, here the dialog that the browser can't record
++     the picture, which nav_ui.js opened by its id at each load in any browser but Chrome: it finds none now, and hides
++     the menu of the recording there all the same -->
++<template>
+ <!-- Warning Modal of Video Recording -->
+@@ -206,2 +279,3 @@
+ <!-- End of Warning Modal of Video Recording -->
++</template>
+ 

@@ -10,6 +10,10 @@
 //!   blank band on its left, and ran past the window on its right; and each change of the server's resolution reset the
 //!   picture to 100 %, whatever scale was chosen. The patched page starts it at the window's left edge, and keeps the
 //!   scale across changes.
+//! - **The whole picture on a phone**, or a tablet, as large as its window shows it, with the page's menu and virtual
+//!   keyboard in reach of a finger, and a finger's place on the picture the server's. A desktop's page is as it was.
+//! - **No dialog at each load** that the browser can't record the picture, which the viewer opened in any browser but
+//!   Chrome.
 //!
 //! The parts: [`zip`], Supermicro's zip read; [`image`], the 32 MiB SPI image, its index of images, each with its
 //! CRC-32, and ATEN's footer; [`kernel`], the kernel's own table of the flash's partitions, which bounds the web

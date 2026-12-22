@@ -6,10 +6,12 @@
 //! It proves on the real image what the other tests prove on images laid out as it: the zip and image are 3.90's by
 //! their SHA-256; every region's CRC-32 and the footer check; the kernel's partitions are the ones testing::PARTITIONS
 //! gives; a repack with no change is the same 33,554,432 bytes; each of the four diffs applies to 3.90's file and gives
-//! the file the patch names, by both SHA-256s; the key table matches 3.90's own Keymap; the iKVM page, as the BMC
-//! serves it filled in, is patched in flight as the preview patches it; the patched image reads back whole, differs only
-//! in the web filesystem's partition and the index's entry for it, and is the image [`BUILT`] names, byte for byte; and
-//! no file of this repository holds a run of the vendor's web filesystem longer than one line of it.
+//! the file the patch names, by both SHA-256s, and so does each of version 0.1.0's; the key table matches 3.90's own
+//! Keymap; the iKVM page, as the BMC serves it filled in, 3.90's own or version 0.1.0's, is patched in flight as the
+//! preview patches it, and holds the dialog that the browser can't record the picture where a browser leaves it out;
+//! the patched image reads back whole, differs only in the web filesystem's partition and the index's entry for it, and
+//! is the image [`BUILT`] names, byte for byte; and no file of this repository holds a run of the vendor's web
+//! filesystem longer than one line of it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -19,10 +21,10 @@ use x10_ikvm_fix::kernel::Partition;
 use x10_ikvm_fix::live::{Kind, Passed, pass, prepare};
 use x10_ikvm_fix::patch::{GAP, X10_390, build, differing, key_table, load, patched_files};
 use x10_ikvm_fix::sha256;
-use x10_ikvm_fix::testing::PARTITIONS;
+use x10_ikvm_fix::testing::{PARTITIONS, as_served};
 
 /// The SHA-256 of the image `build` makes from Supermicro's 3.90 with this patch.
-const BUILT: &str = "ef929299df14369ddfa72100ca52c2f9a6d1b05b39d6c785e4e66894b6a2b5ae";
+const BUILT: &str = "1329747cfa984f6501ef65dd3fdbdeac60ef7ab7148abcea78007fec5cad3379";
 
 fn image() -> Vec<u8> {
     let path =
@@ -32,19 +34,17 @@ fn image() -> Vec<u8> {
     loaded.image
 }
 
-/// `template` with each `$(TAG)` filled in as the BMC's CGI fills it, one line each, and its CSRF script before
-/// `</body>`.
-fn as_served(template: &str) -> String {
-    let mut page = String::new();
-    let mut rest = template;
-    while let Some(start) = rest.find("$(") {
-        let end = start + rest[start..].find(')').unwrap();
-        page.push_str(&rest[..start]);
-        page.push_str(if &rest[start + 2..end] == "SID" { "c2Vzc2lvbi12YWx1ZQ==" } else { "filled" });
-        rest = &rest[end + 1..];
-    }
-    page.push_str(rest);
-    page.replace("</body>", "<script>SmcCsrfInsert (\"CSRF_TOKEN\", \"a-csrf-token\");</script></body>")
+/// The page with what it holds in its `<template>`, which a browser leaves out of it, and what it holds beside.
+fn templated(page: &str) -> (String, String) {
+    let (before, rest) = page.split_once("\n<template>\n").expect("a <template>");
+    let (held, after) = rest.split_once("\n</template>\n").expect("the <template>'s end");
+    assert!(!after.contains("<template>"), "one <template>");
+    (held.to_string(), format!("{before}\n{after}"))
+}
+
+/// The ids of the dialogs in `html`.
+fn dialogs(html: &str) -> Vec<&str> {
+    html.split("<div class=\"modal fade\" id=\"").skip(1).filter_map(|rest| rest.split('"').next()).collect()
 }
 
 #[test]
@@ -68,26 +68,46 @@ fn the_real_390_reads_whole_patches_as_the_diffs_say_and_builds_the_image_named(
     let patched = patched_files(&image, &X10_390).unwrap();
     for patch in X10_390.patches {
         assert_eq!(sha256(&patched[patch.path]), patch.patched, "{}", patch.path);
+        for earlier in patch.earlier {
+            let (file, diff) = patch.apply_earlier(earlier, &image.web.read(patch.path).unwrap()).unwrap();
+            assert_eq!(sha256(&file), earlier.patched, "{} as version {} made it", patch.path, earlier.version);
+            let back = diff.reversed().apply(std::str::from_utf8(&file).unwrap()).unwrap();
+            assert_eq!(sha256(back.as_bytes()), patch.original, "{} undone", patch.path);
+        }
     }
     assert_eq!(
         key_table(&image, &X10_390).unwrap(),
         "each of the table's 106 keys comes out through the BMC's Keymap as its own USB HID usage"
     );
 
-    // The iKVM page as the BMC serves it, its tags filled in: patched in flight into the patch's, filled in the same.
+    // The iKVM page as the BMC serves it, its tags filled in, 3.90's own and version 0.1.0's: patched in flight into the
+    // patch's, filled in the same, which then passes as it is.
     let prepared = prepare(&image, &X10_390).unwrap();
     let page = prepared.iter().find(|one| matches!(one.kind, Kind::Page { .. })).unwrap();
-    let Kind::Page { template, patched } = &page.kind else { unreachable!() };
+    let Kind::Page { template, patched, earlier } = &page.kind else { unreachable!() };
     assert!(template.matches("$(").count() > 0, "the template has tags");
-    match pass(page, as_served(template).as_bytes()) {
-        Passed::Patched { bytes, said } => {
-            assert_eq!(String::from_utf8(bytes).unwrap(), as_served(patched));
-            println!("{said}");
+    assert_eq!(earlier.iter().map(|one| one.version).collect::<Vec<_>>(), ["0.1.0"]);
+    for served in [template, &earlier[0].template] {
+        match pass(page, as_served(served).as_bytes()) {
+            Passed::Patched { bytes, said } => {
+                assert_eq!(String::from_utf8(bytes).unwrap(), as_served(patched));
+                println!("{said}");
+            }
+            Passed::Original { said } => panic!("{said}"),
         }
-        Passed::Original { said } => panic!("{said}"),
     }
+    assert!(matches!(pass(page, as_served(patched).as_bytes()), Passed::Original { said } if !said.contains("NOT")));
     assert_eq!(patched.matches("<div class=\"container\">").count(), 1, "the Virtual Media dialog's alone");
     assert!(!patched.contains("class=\"jumbotron\""));
+
+    // The one dialog in a <template>, whole; every other still in the page.
+    let (held, beside) = templated(patched);
+    assert_eq!(dialogs(&held), ["VideoRecordingModal"]);
+    assert_eq!(held.matches("<div").count(), held.matches("</div>").count(), "the dialog, whole");
+    let mut all = dialogs(template);
+    assert!(all.len() > 3, "{all:?}");
+    all.retain(|id| *id != "VideoRecordingModal");
+    assert_eq!(dialogs(&beside), all);
 
     let built = build(&bytes, &X10_390).unwrap();
     let after = Image::parse(&built.image).unwrap();

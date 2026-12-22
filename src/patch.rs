@@ -28,14 +28,32 @@ pub struct Patch {
     pub diff: &'static str,
     /// The SHA-256 of the file once changed.
     pub patched: &'static str,
+    /// The change as our earlier versions made it, where it was another: a BMC flashed with one of their images serves
+    /// the file so, and `preview` patches that too.
+    pub earlier: &'static [Earlier],
     /// What it changes, in a line.
     pub what: &'static str,
+}
+
+/// A file's change as an earlier version of this tool made it.
+#[derive(Debug, Clone, Copy)]
+pub struct Earlier {
+    /// The version, as its Cargo.toml has it.
+    pub version: &'static str,
+    /// The change, a unified diff of the same original (patches/, under the version).
+    pub diff: &'static str,
+    /// The SHA-256 of the file once changed.
+    pub patched: &'static str,
 }
 
 impl Patch {
     /// The diff, parsed: an error if it isn't one, or is of another path.
     pub fn parsed(&self) -> Result<Diff> {
-        let diff = Diff::parse(self.diff).with_context(|| format!("the patch's diff of {}", self.path))?;
+        self.parse(self.diff)
+    }
+
+    fn parse(&self, diff: &str) -> Result<Diff> {
+        let diff = Diff::parse(diff).with_context(|| format!("the patch's diff of {}", self.path))?;
         ensure!(format!("/{}", diff.path) == self.path, "the patch for {} carries a diff of {}", self.path, diff.path);
         Ok(diff)
     }
@@ -43,13 +61,27 @@ impl Patch {
     /// `file`, the firmware's own, changed by the diff: an error unless its SHA-256 is [`Patch::original`], and the
     /// result's [`Patch::patched`].
     pub fn apply(&self, file: &[u8]) -> Result<Vec<u8>> {
+        self.changed(file, &self.parsed()?, self.patched)
+    }
+
+    /// `file`, the firmware's own, as `earlier`, one of [`Patch::earlier`], changed it, by its SHA-256s too; and the
+    /// diff that did.
+    pub fn apply_earlier(&self, earlier: &Earlier, file: &[u8]) -> Result<(Vec<u8>, Diff)> {
+        let diff = self.parse(earlier.diff)?;
+        let changed = self
+            .changed(file, &diff, earlier.patched)
+            .with_context(|| format!("as version {} did", earlier.version))?;
+        Ok((changed, diff))
+    }
+
+    fn changed(&self, file: &[u8], diff: &Diff, patched: &str) -> Result<Vec<u8>> {
         let sha = sha256(file);
         ensure!(sha == self.original, "{} has the SHA-256 {sha}, not 3.90's {}", self.path, self.original);
         let text = std::str::from_utf8(file).with_context(|| format!("{} isn't text", self.path))?;
-        let patched = self.parsed()?.apply(text)?.into_bytes();
-        let sha = sha256(&patched);
-        ensure!(sha == self.patched, "{} patched has the SHA-256 {sha}, not the patch's {}", self.path, self.patched);
-        Ok(patched)
+        let changed = diff.apply(text)?.into_bytes();
+        let sha = sha256(&changed);
+        ensure!(sha == patched, "{} patched has the SHA-256 {sha}, not the patch's {patched}", self.path);
+        Ok(changed)
     }
 }
 
@@ -76,7 +108,8 @@ pub struct Firmware {
 /// x10-ikvm-fix`.
 pub const BUILT_BY: &str = ", patched by x10-ikvm-fix";
 
-/// ATEN's 3.90 for Supermicro's X10 boards, as Supermicro published it on 17 Jul 2020.
+/// ATEN's 3.90 for Supermicro's X10 boards, as Supermicro published it on 17 Jul 2020. The image version 0.1.0 of this
+/// tool built from it has the SHA-256 ef929299df14369ddfa72100ca52c2f9a6d1b05b39d6c785e4e66894b6a2b5ae.
 pub const X10_390: Firmware = Firmware {
     name: "ATEN's BMC firmware 3.90 for Supermicro's X10 boards (REDFISH_X10_390_20200717)",
     zip_url: "https://www.supermicro.com/Bios/softfiles/12115/REDFISH_X10_390_20200717_unsigned.zip",
@@ -93,28 +126,44 @@ pub const X10_390: Firmware = Firmware {
             original: "7fd3730c27be4edba0d4b314a9b334eb2acebfa2c1fd5ac6a6a745f0fbc94e52",
             diff: include_str!("../patches/novnc/include/keyboard.js.diff"),
             patched: "2d08270feafe062934155b52ce2d65ed4ef2cea1d2849d447a832b0766851dd3",
+            earlier: &[],
             what: "the table from each key's place on the keyboard (KeyboardEvent.code) to the keysym of the US key there, unshifted: usKeysymForCode",
         },
         Patch {
             path: "/novnc/include/input.js",
             original: "5ce1af2c757096d9d338708309244a7f7c2d77b1e862249c2de2d3a7561d283b",
             diff: include_str!("../patches/novnc/include/input.js.diff"),
-            patched: "e259affd66b1acbcadbfa79b5dbcbc0eba25297c3a5c3b86a23f35c06b2ed221",
-            what: "keys the table knows sent by where they are, on keydown and keyup, their keypress swallowed, let go on blur, no modifiers synced from the mouse; the setting kbd_positional 'off' brings back the old way",
+            patched: "895910c654d51be075b8de6115be250eb095160474bdc928fdfe133ddee8257e",
+            earlier: &[Earlier {
+                version: "0.1.0",
+                diff: include_str!("../patches/0.1.0/novnc/include/input.js.diff"),
+                patched: "e259affd66b1acbcadbfa79b5dbcbc0eba25297c3a5c3b86a23f35c06b2ed221",
+            }],
+            what: "keys the table knows sent by where they are, on keydown and keyup, their keypress swallowed, let go on blur, no modifiers synced from the mouse; the setting kbd_positional 'off' brings back the old way; on a phone, a finger's place worked out from the picture as it is shown",
         },
         Patch {
             path: "/novnc/include/display.js",
             original: "cbcd5ed28a7b059ccc78fa68bcc40f5d19601a4eebe440672a336c2f9fadb1e0",
             diff: include_str!("../patches/novnc/include/display.js.diff"),
-            patched: "3abf7a85f8d7736ac91ab8d5f972339e55fecbdee1a46bec84053ebaafd77ea3",
-            what: "the picture kept at the scale chosen when the server's resolution changes, not reset to 100 %",
+            patched: "86110e5c21d6b127e3905a299925c7384e5aace7b7e61613f7fc7114927614cf",
+            earlier: &[Earlier {
+                version: "0.1.0",
+                diff: include_str!("../patches/0.1.0/novnc/include/display.js.diff"),
+                patched: "3abf7a85f8d7736ac91ab8d5f972339e55fecbdee1a46bec84053ebaafd77ea3",
+            }],
+            what: "the picture kept at the scale chosen when the server's resolution changes, not reset to 100 %; on a phone, the whole of it fitted to the window",
         },
         Patch {
             path: "/page/man_ikvm_html5_bootstrap.www",
             original: "c201b9fffd4f5dc5c17ebae372b4a3b642a9579f2d0171e3dd1e4c569d3e7179",
             diff: include_str!("../patches/page/man_ikvm_html5_bootstrap.www.diff"),
-            patched: "773e89f300f200421b673e071f0240095b5604918f1b25eecefce7c157eadd47",
-            what: "the iKVM/HTML5 page without Bootstrap's fixed-width container and jumbotron, so the picture starts at the window's left edge",
+            patched: "0fe08c75d9532c4f7a73604d3ec9e8b7ab83e0ab999cc89191fab27455816845",
+            earlier: &[Earlier {
+                version: "0.1.0",
+                diff: include_str!("../patches/0.1.0/page/man_ikvm_html5_bootstrap.www.diff"),
+                patched: "773e89f300f200421b673e071f0240095b5604918f1b25eecefce7c157eadd47",
+            }],
+            what: "the iKVM/HTML5 page without Bootstrap's fixed-width container and jumbotron, so the picture starts at the window's left edge; on a phone, the picture over the whole window, with buttons beside it for the menu and the virtual keyboard; and no dialog at each load that the browser can't record the picture",
         },
     ],
 };

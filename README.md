@@ -7,6 +7,11 @@ A fix for the HTML5 iKVM console of Supermicro X10 boards whose BMC runs ATEN's 
   rest stop coming out garbled.
 - **The picture fits the window.** It starts at the window's left edge, with no blank band on the left and nothing cut
   off on the right, and it keeps the scale you chose when the server changes resolution.
+- **It works on a phone.** On a phone or a tablet, held upright or on its side, you see the server's whole screen, as
+  large as the window can show it. A tap lands on the pixel under your finger, and the menu and the virtual keyboard
+  each have a button beside the picture. On a desktop, the console looks as it did.
+- **No dialog in the way.** The console no longer opens a dialog each time it loads to say that your browser can't
+  record video.
 
 The tool patches your own copy of Supermicro's firmware. It can show you the patched console in front of your real BMC
 before anything is flashed, and then flash it the way the BMC's own Firmware Update page does. It is written in Rust.
@@ -33,6 +38,12 @@ with 60 pixels of padding on each side. A 1920-pixel picture therefore starts we
 edge and runs off its right edge. Each time the server changed resolution, the picture also went back to 100 %,
 whatever scale was set.
 
+**Phones.** The page shows the picture at the scale set in Preference, 100 % at first, however small the window is. A
+phone's window is about 400 pixels wide, so it held only a part of the server's screen.
+
+**The dialog.** The console can record video only in Chrome. In any other browser, it opened a dialog saying so each
+time it loaded.
+
 ## What it changes
 
 Four files of the BMC's web filesystem, each as a unified diff in [patches/](patches):
@@ -40,19 +51,27 @@ Four files of the BMC's web filesystem, each as a unified diff in [patches/](pat
 | File | Change |
 |---|---|
 | [`novnc/include/keyboard.js`](patches/novnc/include/keyboard.js.diff) | A table from each key's place, `KeyboardEvent.code`, to the keysym of the US key there, unshifted. The BMC's own keymap turns that keysym into the key's USB HID usage. |
-| [`novnc/include/input.js`](patches/novnc/include/input.js.diff) | Keys the table knows are sent by position on keydown and keyup, and their keypress is swallowed. Held keys are let go when the window loses focus, and modifiers are no longer re-sent from mouse events. On a Mac, Caps Lock and keys pressed with Command are pressed and released at once, because macOS reports them differently. Keys with no position (a phone's keyboard, the page's virtual keyboard) still go by character. |
-| [`novnc/include/display.js`](patches/novnc/include/display.js.diff) | The picture keeps the scale you chose when the server changes resolution. |
-| [`page/man_ikvm_html5_bootstrap.www`](patches/page/man_ikvm_html5_bootstrap.www.diff) | The iKVM page loses the console's `container` and `jumbotron`, so the picture starts at the window's left edge. |
+| [`novnc/include/input.js`](patches/novnc/include/input.js.diff) | Keys the table knows are sent by position on keydown and keyup, and their keypress is swallowed. Held keys are let go when the window loses focus, and modifiers are no longer re-sent from mouse events. On a Mac, Caps Lock and keys pressed with Command are pressed and released at once, because macOS reports them differently. Keys with no position (a phone's keyboard, the page's virtual keyboard) still go by character. On a phone, a finger's place on the server's screen is worked out from the picture as it is shown, and a finger that slides off the picture stays at its edge. |
+| [`novnc/include/display.js`](patches/novnc/include/display.js.diff) | The picture keeps the scale you chose when the server changes resolution. On a phone, the server's whole screen is fitted to the window instead, and fitted again when the server changes resolution, when you turn the phone, and when the browser's bars come or go. |
+| [`page/man_ikvm_html5_bootstrap.www`](patches/page/man_ikvm_html5_bootstrap.www.diff) | The iKVM page loses the console's `container` and `jumbotron`, so the picture starts at the window's left edge. On a phone, the picture has the whole window, with a button for the menu and one for the virtual keyboard beside it. The dialog about recording goes into a `<template>`, whose contents a browser keeps out of the page, so the console finds no dialog to open. |
+
+"On a phone" here means wherever the browser says that a finger is the main pointer (`pointer: coarse`), so a tablet
+counts too. Preference hides its scale setting there, because the picture always fits the window. None of this applies
+on a desktop.
 
 To go back to typing by character in a browser, run `localStorage.setItem('kbd_positional', 'off')` in its console
 and reload the page.
 
 **None of Supermicro's or ATEN's files are in this repository.** The diffs hold our own lines, plus a line of the
-vendor's text around each change to say where it goes. The tool takes the four files from the image you downloaded.
-It applies each diff only to a file whose SHA-256 is 3.90's, and accepts the result only if its SHA-256 is the one the
-diff was made to give. The test `tests/real_image.rs` checks every file in this repository against the vendor's whole
-web filesystem. No run of text with words in it is longer than the longest single line a diff carries, which is 80
-bytes.
+vendor's text around each change to say where it goes. Even the dialog is left out: the diff adds the `<template>`'s two
+lines around it. The tool takes the four files from the image you downloaded. It applies each diff only to a file whose
+SHA-256 is 3.90's, and accepts the result only if its SHA-256 is the one the diff was made to give. The test
+`tests/real_image.rs` checks every file in this repository against the vendor's whole web filesystem. No run of text
+with words in it is longer than the longest single line a diff carries, which is 80 bytes.
+
+[patches/0.1.0/](patches/0.1.0) keeps the diffs as version 0.1.0 of this tool had them, where they have changed since.
+`preview` uses them to recognise that version's files on a BMC flashed with its image, and the tests use them to check
+that a desktop's console still looks the same.
 
 ## Use
 
@@ -76,11 +95,14 @@ cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
 2. **Build** the patched image. The command writes `REDFISH_X10_390_20200717_ikvm-fix.bin` and a report that lists
    every byte range that differs from Supermicro's image, all of them inside the web filesystem's partition and its
    index entry. The image's SHA-256 should be
-   `ef929299df14369ddfa72100ca52c2f9a6d1b05b39d6c785e4e66894b6a2b5ae`.
+   `1329747cfa984f6501ef65dd3fdbdeac60ef7ab7148abcea78007fec5cad3379`.
 
    ```
    x10-ikvm-fix build REDFISH_X10_390_20200717_unsigned.zip --out out
    ```
+
+   If your BMC runs version 0.1.0's image (SHA-256
+   `ef929299df14369ddfa72100ca52c2f9a6d1b05b39d6c785e4e66894b6a2b5ae`), build and flash this one the same way.
 
 3. **Trust the BMC's certificate.** The tool sends your password only to a BMC it trusts. That means either a
    certificate your system trusts for the name you use, or one you pin by its SHA-256. BMCs ship with a self-signed
@@ -95,14 +117,17 @@ cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
 
 4. **Preview** the console, with nothing flashed. A proxy on `http://127.0.0.1:8080/` forwards everything to the BMC.
    On the way, it serves the patched files, made from your zip, in place of the BMC's own. It does so only where the
-   BMC's file is 3.90's. Open that address, sign in as usual, and choose Remote Control, then iKVM/HTML5. The proxy keeps
-   no login, logs only paths and statuses, and stops after `--for` (8 hours at most).
+   BMC's file is 3.90's, or the one an earlier version of this tool put there. Open that address, sign in as usual, and
+   choose Remote Control, then iKVM/HTML5. The proxy keeps no login, logs only paths and statuses, and stops after
+   `--for` (8 hours at most).
 
    ```
    x10-ikvm-fix preview --firmware REDFISH_X10_390_20200717_unsigned.zip --bmc https://192.0.2.10 --cert-sha256 <SHA-256>
    ```
 
-   The proxy speaks plain HTTP. Give it another `--listen` address only on a network you trust.
+   The proxy speaks plain HTTP. Give it another `--listen` address only on a network you trust. To try the console on
+   a phone, add `--listen` with this computer's own address, such as `--listen 192.0.2.20:8080`, and open that address
+   on the phone.
 
 5. **Do a dry run of the flash.** It checks the image, signs in, reads what the BMC runs, signs out, and lists each
    step `--write` would take. Nothing is written. The password comes from `BMC_PASSWORD`, or the tool asks for it.
@@ -117,8 +142,8 @@ cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
 
 ## What was tested, and how
 
-All of it on one machine: a Supermicro SYS-7048GR-TR with an X10DRG-Q board, whose BMC ran 3.90, with Windows Server
-on the host.
+**Version 0.1.0**, which fixed the keys and the picture on a desktop, was tested on one machine: a Supermicro
+SYS-7048GR-TR with an X10DRG-Q board, whose BMC ran 3.90, with Windows Server on the host.
 
 - **The preview, 14 Dec 2026.** Through the preview proxy, against the real BMC, the console was used in Safari on a
   Mac, with Dvorak set on both the Mac and the server. Typed text came out right, and the picture started at the
@@ -130,34 +155,67 @@ on the host.
   page and scripts, and it served the same certificate as before. The console was checked by hand again afterwards.
   On 16 Dec 2026 the BMC still served the patched scripts.
 - **How this repository's code relates to what ran.** This repository was extracted from the private tool that did
-  both. The patch is now carried as diffs instead of whole files. The image built here differs from the one flashed
-  only in four comment lines that named where the code came from. Given those lines as first written, this
-  repository's code rebuilds the flashed image byte for byte, SHA-256
+  both. The patch is now carried as diffs instead of whole files. The image that version 0.1.0 builds differs from the
+  one flashed only in four comment lines that named where the code came from. Given those lines as first written,
+  version 0.1.0 rebuilds the flashed image byte for byte, SHA-256
   `c2944d9a921a6ea3d9a88f8f543290cd15b51cb4b2b4348728bf72e5e11f57c8`.
 - **What is new here and only partly tested on hardware.** The TLS handling is new: certificate pinning, where the
   private tool accepted any certificate. It is tested against a local TLS server, and against the real BMC for
   reading, pinning and refusing certificates. The flash is the same flow, ported. It is tested against a stand-in BMC
   that implements the update's pages and CGIs as 3.90's web filesystem has them, but it has not run on hardware in this
   form.
-- **Not tested:** other X10 boards, browsers other than Safari on macOS, and layouts other than Dvorak. The mechanism
-  doesn't depend on the layout.
+- **Not tested:** other X10 boards, desktop browsers other than Safari on macOS, and layouts other than Dvorak. The
+  mechanism doesn't depend on the layout.
+
+**Version 0.2.0** adds the phone's console and removes the dialog. On 23 Dec 2026 it was tested in a browser, with
+no BMC: 3.90's own page and scripts, patched from Supermicro's zip, ran in headless Chrome 159 on a Mac. A stand-in for
+the BMC sent a test picture in the BMC's own video coding.
+
+- **On a phone**, which Chrome emulated by its size and its touch, the whole picture was in the window, upright and on
+  its side, at six resolutions from 720 x 400 to 1920 x 1200. Taps near two opposite corners of the picture reached the
+  stand-in within a pixel of where they were aimed. The menu, Ctrl+Alt+Del, the power control, Preference and the
+  virtual keyboard all worked by touch.
+- **The dialog** opened in version 0.1.0's console when the browser said it was Safari. It didn't in this version's.
+- **On a desktop**, five screenshots of this version's console were the same as version 0.1.0's, pixel for pixel.
+
+**On a BMC, the phone console has not run yet.** On 23 Dec 2026 version 0.2.0 was flashed to the real BMC through its
+web update, to try the phone console in front of it. The BMC did not come back. Its own log, read from the host
+afterwards, shows the vendor's update process erased the web filesystem and then stopped part-way through the write,
+before the new image was in place; the bootloader and the bytes outside the web filesystem were never touched. That is
+a fault in the vendor's flasher, not in these web-file changes. Recovering the BMC is under way. Until the phone
+console has been confirmed on a BMC, treat it as browser-tested only, and flash 0.2.0 only if you can recover the BMC
+with an external programmer.
 
 The code is formatted with rustfmt, as `rustfmt.toml` sets it: run `cargo fmt --all` before a commit, and
 `cargo fmt --all --check` to check. `.git-blame-ignore-revs` lists the commit that only formatted it, for
 `git blame --ignore-revs-file .git-blame-ignore-revs`.
 
-Run the tests with `cargo test`; they use synthetic images laid out as 3.90's. To run them on the real image too:
+Run the tests with `cargo test`. They use synthetic images laid out as 3.90's.
+
+`tests/phone.rs` runs the patched page in a real browser, as a phone, as a tablet and as a desktop. For that you need
+Google Chrome or Chromium. The tests use the program that `CHROME_BIN` names, or else the first they find of
+`chrome-headless-shell`, `google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser` and, on a Mac, Google
+Chrome in Applications. If there is none, they fail and say what to install.
+
+What the browser runs there is the diffs in `patches/`, applied to stand-ins for the vendor's files. Each stand-in, in
+[tests/fixtures/](tests/fixtures), is our own text around the few lines that the diffs carry.
+
+With Supermicro's zip, you can also run the tests on the real image, and on 3.90's own page and scripts with a
+stand-in for the BMC. The second command leaves its screenshots in `target/tmp/phone`:
 
 ```
 BMC_FIRMWARE_ZIP=REDFISH_X10_390_20200717_unsigned.zip cargo test --test real_image -- --ignored --nocapture
+BMC_FIRMWARE_ZIP=REDFISH_X10_390_20200717_unsigned.zip cargo test --test phone -- --ignored --nocapture
 ```
 
-`tests/preview.rs` has one more test, `the_real_bmc_through_the_preview`, for a BMC that still runs stock 3.90. It
-takes `BMC_URL`, `BMC_USER`, `BMC_PASSWORD`, `BMC_FIRMWARE_ZIP` and, optionally, `BMC_CERT_SHA256`.
+`tests/preview.rs` has one more test, `the_real_bmc_through_the_preview`, for a BMC that runs 3.90, stock or patched by
+an earlier version of this tool. It takes `BMC_URL`, `BMC_USER`, `BMC_PASSWORD`, `BMC_FIRMWARE_ZIP` and, optionally,
+`BMC_CERT_SHA256`.
 
 CI, in [`.github/workflows/ci.yml`](.github/workflows/ci.yml), checks every push and pull request on GitHub's Linux
-runner: `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked`. The
-three tests that need Supermicro's zip or a real BMC are ignored there, as they are in a plain `cargo test`.
+runner, which comes with Google Chrome: `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`
+and `cargo test --locked`. The tests that need Supermicro's zip or a real BMC are ignored there, as they are in a plain
+`cargo test`.
 
 ## How it works
 
@@ -173,7 +231,8 @@ the new image back, checks it whole, and compares it with the original byte rang
 
 The key table is checked against the keymap in the image's own `ast2100.js`: each of its 106 keys must come out as its
 own USB HID usage. The preview patches the iKVM page as the BMC serves it, with the session's values filled in. It does
-so only where the page is 3.90's template with its tags filled in.
+so only where the page is 3.90's template with its tags filled in, or that template as an earlier version of this tool
+patched it. In that case it undoes the earlier version's diff first.
 
 To port the patch to another firmware, `x10-ikvm-fix check FILE --extract DIR` writes that image's four originals.
 Make the diffs against them with `diff -U1`, then give the new SHA-256s in `src/patch.rs`.

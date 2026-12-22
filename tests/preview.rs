@@ -1,7 +1,7 @@
 //! `preview` (src/preview.rs): the headers as the BMC and the browser each get them through a proxy on plain HTTP,
 //! the cookies, the log's lines and `--for`; the whole proxy against a stand-in for the BMC, the patch's script and
-//! page served, a WebSocket passed through, and its deadline; and, by hand only, against a real BMC running stock 3.90
-//! (`the_real_bmc_through_the_preview`).
+//! page served, a WebSocket passed through, and its deadline; and, by hand only, against a real BMC running 3.90, stock
+//! or an earlier version's of this tool (`the_real_bmc_through_the_preview`).
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -27,6 +27,7 @@ use x10_ikvm_fix::preview::{
     LONGEST, Log, Upstream, answer_head, browser_case, for_plain_http, handshake, is_websocket, logged, parse_for,
     proxy_origin, rebased, serve, to_bmc, to_browser,
 };
+use x10_ikvm_fix::testing::as_served;
 use x10_ikvm_fix::time::{clock, js_date, now};
 use x10_ikvm_fix::tls::Trust;
 use x10_ikvm_fix::{served, sha256, testing};
@@ -352,21 +353,6 @@ fn prepared() -> Vec<Prepared> {
     let bin = testing::web_image();
     let firmware = testing::firmware(&bin, &testing::zip("TEST.bin", &bin));
     prepare(&Image::parse(&bin).unwrap(), &firmware).unwrap()
-}
-
-/// `template` as the BMC's CGI serves it: each `$(TAG)` filled in, the session's value for `$(SID)`, and its CSRF
-/// script before `</body>`.
-fn as_served(template: &str) -> String {
-    let mut page = String::new();
-    let mut rest = template;
-    while let Some(start) = rest.find("$(") {
-        let end = start + rest[start..].find(')').unwrap();
-        page.push_str(&rest[..start]);
-        page.push_str(if &rest[start + 2..end] == "SID" { "c2Vzc2lvbi12YWx1ZQ==" } else { "dropdown" });
-        rest = &rest[end + 1..];
-    }
-    page.push_str(rest);
-    page.replace("</body>", "<script>SmcCsrfInsert (\"CSRF_TOKEN\", \"a-csrf-token\");</script></body>")
 }
 
 /// The stand-in for the BMC, plain HTTP on 127.0.0.1: its address, and each request it was sent, its method and path,
@@ -705,9 +691,10 @@ fn setting(name: &str) -> String {
     })
 }
 
-/// The proxy on 127.0.0.1 in front of a real BMC running stock 3.90, the patch made from Supermicro's zip on the way:
-/// the login page loads; signing in gives a cookie a browser keeps from plain HTTP; the three scripts come back the
-/// patch's; the iKVM page comes back the patch's, its tags filled in, without Bootstrap's container and jumbotron; one
+/// The proxy on 127.0.0.1 in front of a real BMC running 3.90, stock or as an earlier version of this tool built it, the
+/// patch made from Supermicro's zip on the way: the login page loads; signing in gives a cookie a browser keeps from
+/// plain HTTP; the three scripts come back the patch's; the iKVM page comes back the patch's, its tags filled in, without
+/// Bootstrap's container and jumbotron, the dialog that the browser can't record the picture in a <template>; one
 /// WebSocket upgrade passes, its first frame the console's RFB greeting, and is then closed; then the session is signed
 /// out, whatever came of the rest. Eight requests reach the BMC, nine if its login page redirects once, none twice;
 /// never `main_fw_upload` nor `topmenu_fw_update`, either of which would put the BMC in update mode. Run by hand:
@@ -717,7 +704,7 @@ fn setting(name: &str) -> String {
 ///
 /// BMC_CERT_SHA256, as `x10-ikvm-fix cert` prints it, for a BMC with its own self-signed certificate.
 #[tokio::test]
-#[ignore = "a real BMC running stock 3.90: by hand, with BMC_URL, BMC_USER, BMC_PASSWORD and BMC_FIRMWARE_ZIP"]
+#[ignore = "a real BMC running 3.90: by hand, with BMC_URL, BMC_USER, BMC_PASSWORD and BMC_FIRMWARE_ZIP"]
 async fn the_real_bmc_through_the_preview() {
     let loaded = load(&std::fs::read(setting("BMC_FIRMWARE_ZIP")).unwrap(), &X10_390).unwrap();
     assert!(loaded.known, "{:?}", loaded.said);
@@ -779,7 +766,7 @@ async fn the_real_bmc_through_the_preview() {
     // What follows, signed in, is checked whole, each failure said, and the session signed out whatever came of it.
     let mut failed: Vec<String> = Vec::new();
 
-    // The three scripts, each the patch's, the BMC's being 3.90's.
+    // The three scripts, each the patch's, the BMC's being 3.90's or an earlier version's.
     for one in &prepared {
         let Kind::Script { patched } = &one.kind else { continue };
         let got = client
@@ -803,7 +790,7 @@ async fn the_real_bmc_through_the_preview() {
         })
         .expect("the patch changes the iKVM page");
 
-    // The iKVM page, as its launcher opens it: the patch's, filled in as the BMC filled 3.90's.
+    // The iKVM page, as its launcher opens it: the patch's, filled in as the BMC filled its own.
     let got = client
         .get(format!("{proxy}/cgi/url_redirect.cgi?url_name=man_ikvm_html5_bootstrap"))
         .header("cookie", &cookie)
@@ -818,6 +805,10 @@ async fn the_real_bmc_through_the_preview() {
     }
     if page.contains("class=\"jumbotron\"") || page.matches("<div class=\"container\">").count() != 1 {
         failed.push("the iKVM page has the jumbotron, or a container but the Virtual Media dialog's".into());
+    }
+    let template = page.split_once("<template>").and_then(|(_, rest)| rest.split_once("</template>"));
+    if !template.is_some_and(|(held, _)| held.contains("id=\"VideoRecordingModal\"")) {
+        failed.push("the iKVM page has the dialog that the browser can't record the picture".into());
     }
 
     // One WebSocket, the console's, asked as Safari asks it: switched, its first frame the BMC's RFB greeting, then

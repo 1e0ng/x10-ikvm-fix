@@ -1,9 +1,10 @@
 //! `preview`: the patched iKVM/HTML5 console tried in your own browser against the real BMC, with nothing flashed. A
 //! reverse proxy forwards every request to the BMC, over TLS taken only as `--cert-sha256` or the system's trust says
 //! ([`Upstream::bmc`]), and passes the console's WebSocket through. On the way, the patched scripts take the place of
-//! the BMC's, each only where the BMC's is 3.90's by its SHA-256, and the iKVM page comes with the diff applied in
-//! flight (crate::live), each made from your own copy of Supermicro's image as `build` makes them; anything else passes
-//! as the BMC served it, and so does a file that isn't 3.90's, its line in the log saying so.
+//! the BMC's, each only where the BMC's is 3.90's by its SHA-256, or an earlier version's of this tool, and the iKVM page
+//! comes with the diff applied in flight (crate::live), each made from your own copy of Supermicro's image as `build`
+//! makes them; anything else passes as the BMC served it, and so does a file that is neither, its line in the log saying
+//! so.
 //!
 //! It keeps no credentials and adds none: you sign in through it as at the BMC itself, and your session, the BMC's own
 //! cookie, only passes through. It logs each request's method, path and status and what it did, never a cookie, a body,
@@ -646,7 +647,10 @@ pub async fn run(
         upstream.origin
     );
     println!("  open http://{at}/ in your browser, sign in as at the BMC, then Remote Control > iKVM/HTML5.");
-    println!("  Patched on the way, each only where the BMC's is 3.90's: {}.", patched.join(", "));
+    println!(
+        "  Patched on the way, each only where the BMC's is 3.90's, or an earlier version's of this tool: {}.",
+        patched.join(", ")
+    );
     println!("  No login kept or added; each request logged by its path and status, never a cookie or a body.");
     println!("  Runs until {}, or Ctrl-C.", shown(until));
     let log: Log = Arc::new(|line| println!("{line}"));

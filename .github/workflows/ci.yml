@@ -1,6 +1,7 @@
 # Every push and pull request: the formatting, clippy with warnings denied, and the tests, with Cargo.lock as committed.
-# On GitHub's Linux runner: nothing in the code is macOS's alone. The tests that need Supermicro's zip or a real BMC are
-# #[ignore]d, so they don't run here. tests/ci.rs pins these steps.
+# On GitHub's Linux runner: nothing in the code is macOS's alone. tests/phone.rs runs the patched page in a real browser,
+# the Google Chrome that ubuntu-latest comes with; without one it fails. The tests that need Supermicro's zip or a real
+# BMC are #[ignore]d, so they don't run here. tests/ci.rs pins the runner and these steps.
 name: CI
 
 on:

@@ -31,6 +31,16 @@ fn a_diff_reads_as_diff_writes_it_and_applies_where_its_header_says() {
 }
 
 #[test]
+fn a_diff_reversed_takes_its_result_back_to_the_file_and_nothing_else() {
+    let diff = Diff::parse(DIFF).unwrap();
+    let back = diff.reversed();
+    assert_eq!(back.apply(&diff.apply(FILE).unwrap()).unwrap(), FILE);
+    assert_eq!((back.added(), back.reversed()), ("two\n".to_string(), diff));
+    let error = format!("{:#}", back.apply(FILE).unwrap_err());
+    assert!(error.contains("line 2 isn't what the hunk -1,3 +1,3 has there"), "{error}");
+}
+
+#[test]
 fn a_file_other_than_the_one_the_diff_was_made_against_is_refused() {
     let diff = Diff::parse(DIFF).unwrap();
     let error = format!("{:#}", diff.apply(&FILE.replace("two", "2")).unwrap_err());

@@ -1,12 +1,13 @@
 //! The patch applied to what a running BMC serves (src/live.rs), as `preview` applies it, on an image laid out as
 //! 3.90's (src/testing.rs): the files made from the image as `build` makes them; which request asks for which patched
-//! file; a script served as the patch's only in place of 3.90's own, by its SHA-256; and the iKVM page, as the BMC
-//! serves it, its tags filled in and its CSRF script added, patched in flight only where it is 3.90's template filled
-//! in, and only if it comes out as the patch's filled in the same.
+//! file; a script served as the patch's only in place of 3.90's own, or an earlier version's of ours, by its SHA-256;
+//! and the iKVM page, as the BMC serves it, its tags filled in and its CSRF script added, patched in flight only where
+//! it is 3.90's template filled in, or an earlier version's, and only if it comes out as the patch's filled in the same.
 
 use x10_ikvm_fix::image::Image;
 use x10_ikvm_fix::live::{Kind, Passed, Prepared, REDIRECT, pass, prepare, requested, script, url_name};
-use x10_ikvm_fix::patch::{Firmware, X10_390};
+use x10_ikvm_fix::patch::{Earlier, Firmware, Patch, X10_390};
+use x10_ikvm_fix::testing::as_served;
 use x10_ikvm_fix::{sha256, testing};
 
 /// The synthetic image and its firmware, and the files the preview serves, made from it.
@@ -17,24 +18,6 @@ fn setup() -> (Vec<u8>, Firmware, Vec<Prepared>) {
     (bin, firmware, prepared)
 }
 
-/// `template` with each `$(TAG)` filled in as the BMC's CGI fills it, a value of one line each, the session's for
-/// `$(SID)`; and its CSRF script put before `</body>`, as the CGI puts it.
-fn as_served(template: &str) -> String {
-    let mut page = String::new();
-    let mut rest = template;
-    while let Some(start) = rest.find("$(") {
-        let end = start + rest[start..].find(')').unwrap();
-        page.push_str(&rest[..start]);
-        page.push_str(match &rest[start + 2..end] {
-            "SID" => "c2Vzc2lvbi12YWx1ZQ==",
-            _ => "",
-        });
-        rest = &rest[end + 1..];
-    }
-    page.push_str(rest);
-    page.replace("</body>", "<script>SmcCsrfInsert (\"CSRF_TOKEN\", \"a-csrf-token\");</script></body>")
-}
-
 #[test]
 fn the_files_the_preview_serves_are_made_from_the_image_as_build_makes_them() {
     let (_, _, prepared) = setup();
@@ -42,8 +25,11 @@ fn the_files_the_preview_serves_are_made_from_the_image_as_build_makes_them() {
     let Kind::Script { patched } = &prepared[0].kind else { panic!("keyboard.js is a script") };
     assert_eq!(*patched, testing::keyboard_patched().into_bytes());
     assert!(String::from_utf8(patched.clone()).unwrap().contains("function usKeysymForCode(code)"));
-    let Kind::Page { template, patched } = &prepared[1].kind else { panic!("the iKVM page is a page") };
+    let Kind::Page { template, patched, earlier } = &prepared[1].kind else { panic!("the iKVM page is a page") };
     assert_eq!((template.as_str(), patched.as_str()), (testing::PAGE, testing::PAGE_PATCHED));
+    assert_eq!(earlier.len(), 1);
+    assert_eq!((earlier[0].version, earlier[0].template.as_str()), ("0.0.1", testing::PAGE_EARLIER));
+    assert_eq!(earlier[0].undo.apply(testing::PAGE_EARLIER).unwrap(), testing::PAGE);
 }
 
 #[test]
@@ -57,32 +43,50 @@ fn an_image_whose_files_arent_390s_prepares_nothing() {
 }
 
 #[test]
-fn the_page_as_the_bmc_serves_it_comes_out_as_the_patchs_filled_in_the_same() {
-    let (_, _, prepared) = setup();
-    let page = &prepared[1];
-    let served = as_served(testing::PAGE);
-    let Passed::Patched { bytes, said } = pass(page, served.as_bytes()) else {
-        panic!("not patched: {:?}", pass(page, served.as_bytes()));
-    };
-    assert_eq!(String::from_utf8(bytes).unwrap(), as_served(testing::PAGE_PATCHED));
-    assert_eq!(
-        said,
-        "patched in flight: the BMC's page was 3.90's /page/man_ikvm_html5_bootstrap.www, its 1 tag(s) filled in, and comes out as the patch's, 1 hunk(s) applied"
-    );
-    assert!(!said.contains("c2Vzc2lvbi12"), "the session's value is never said");
+fn an_earlier_version_whose_page_isnt_the_one_its_diff_makes_prepares_nothing() {
+    let (bin, mut firmware, _) = setup();
+    let mut patches = firmware.patches.to_vec();
+    patches[1].earlier = Box::leak(Box::new([Earlier { patched: patches[1].patched, ..patches[1].earlier[0] }]));
+    firmware.patches = Box::leak(patches.into_boxed_slice());
+    let error = format!("{:#}", prepare(&Image::parse(&bin).unwrap(), &firmware).unwrap_err());
+    let start = "as version 0.0.1 did: /page/man_ikvm_html5_bootstrap.www patched has the SHA-256 ";
+    assert!(error.starts_with(start), "{error}");
 }
 
 #[test]
-fn a_page_other_than_390s_filled_in_passes_through_as_served_and_says_why() {
+fn the_page_as_the_bmc_serves_it_comes_out_as_the_patchs_filled_in_the_same() {
+    let (_, _, prepared) = setup();
+    // 3.90's page, and an earlier version's, which a BMC flashed with it serves: each comes out the same.
+    for (template, whose) in [(testing::PAGE, "3.90's"), (testing::PAGE_EARLIER, "version 0.0.1's of this tool")] {
+        let Passed::Patched { bytes, said } = pass(&prepared[1], as_served(template).as_bytes()) else {
+            panic!("{whose} not patched: {:?}", pass(&prepared[1], as_served(template).as_bytes()));
+        };
+        assert_eq!(String::from_utf8(bytes).unwrap(), as_served(testing::PAGE_PATCHED));
+        assert_eq!(
+            said,
+            format!(
+                "patched in flight: the BMC's /page/man_ikvm_html5_bootstrap.www was {whose}, its 1 tag(s) filled in, and comes out as the patch's, 1 hunk(s) applied"
+            )
+        );
+        assert!(!said.contains("c2Vzc2lvbi12"), "the session's value is never said");
+    }
+}
+
+#[test]
+fn a_page_neither_390s_nor_ours_filled_in_passes_through_as_served_and_says_why() {
     let (_, _, prepared) = setup();
     let page = &prepared[1];
     let already = as_served(testing::PAGE_PATCHED);
     assert_eq!(
         pass(page, already.as_bytes()),
+        Passed::Original { said: "passed through as served: the page is the patch's already".to_string() }
+    );
+    let other = as_served(testing::PAGE).replace("canvas", "video");
+    assert_eq!(
+        pass(page, other.as_bytes()),
         Passed::Original {
-            said: "NOT patched, passed through as served: the page isn't 3.90's /page/man_ikvm_html5_bootstrap.www with its tags filled in".to_string()
-        },
-        "a page already patched"
+            said: "NOT patched, passed through as served: the page isn't 3.90's /page/man_ikvm_html5_bootstrap.www with its tags filled in, nor an earlier version's of this tool".to_string()
+        }
     );
     let Passed::Original { said } = pass(page, b"\xff\xfe") else { panic!("bytes that aren't UTF-8 patched") };
     assert_eq!(
@@ -95,7 +99,7 @@ fn a_page_other_than_390s_filled_in_passes_through_as_served_and_says_why() {
 }
 
 #[test]
-fn a_script_is_the_patchs_only_in_place_of_390s_own_by_its_sha256() {
+fn a_script_is_the_patchs_only_in_place_of_390s_own_or_an_earlier_versions_by_its_sha256() {
     let (_, _, prepared) = setup();
     let keyboard = &prepared[0];
     let Kind::Script { patched } = &keyboard.kind else { panic!("keyboard.js is a script") };
@@ -104,11 +108,28 @@ fn a_script_is_the_patchs_only_in_place_of_390s_own_by_its_sha256() {
         pass(keyboard, testing::KEYBOARD.as_bytes()),
         Passed::Patched { bytes: patched.clone(), said: format!("patched: the BMC's was 3.90's, SHA-256 {original}") }
     );
+    let already = sha256(patched);
+    assert_eq!(
+        pass(keyboard, patched),
+        Passed::Original { said: format!("passed through as served: it is the patch's already, SHA-256 {already}") }
+    );
     let other = sha256(b"var served;\n");
     assert_eq!(
         script(&keyboard.patch, patched, b"var served;\n"),
         Passed::Original {
-            said: format!("NOT patched, passed through as served: its SHA-256 is {other}, not 3.90's {original}")
+            said: format!(
+                "NOT patched, passed through as served: its SHA-256 is {other}, neither 3.90's {original} nor an earlier version's of this tool"
+            )
+        }
+    );
+    // The same one, where an earlier version of ours made it.
+    let earlier = Earlier { version: "0.0.1", diff: "", patched: Box::leak(other.clone().into_boxed_str()) };
+    let patch = Patch { earlier: Box::leak(Box::new([earlier])), ..keyboard.patch };
+    assert_eq!(
+        script(&patch, patched, b"var served;\n"),
+        Passed::Patched {
+            bytes: patched.clone(),
+            said: format!("patched: the BMC's was version 0.0.1's of this tool, SHA-256 {other}")
         }
     );
 }
@@ -122,7 +143,7 @@ fn a_request_asks_for_a_patched_file_by_the_path_the_bmc_serves_it_at() {
         .map(|patch| Prepared {
             patch: *patch,
             kind: if patch.path.ends_with(".www") {
-                Kind::Page { template: String::new(), patched: String::new() }
+                Kind::Page { template: String::new(), patched: String::new(), earlier: Vec::new() }
             } else {
                 Kind::Script { patched: Vec::new() }
             },

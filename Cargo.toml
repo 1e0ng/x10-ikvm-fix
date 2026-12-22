@@ -1,13 +1,13 @@
 [package]
 name = "x10-ikvm-fix"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.87"
 license = "MIT"
 repository = "https://github.com/1e0ng/x10-ikvm-fix"
 readme = "README.md"
 publish = false
-description = "Fixes the iKVM/HTML5 console of Supermicro X10 BMCs running ATEN's firmware 3.90: keys sent by their place on the keyboard, so any keyboard layout types right, and the picture laid out from the window's left edge at the scale chosen. Patches your own copy of Supermicro's image; tries the result in front of the real BMC; flashes it."
+description = "Fixes the iKVM/HTML5 console of Supermicro X10 BMCs running ATEN's firmware 3.90: keys sent by their place on the keyboard, so any keyboard layout types right, the picture laid out from the window's left edge at the scale chosen, and the whole of it on a phone. Patches your own copy of Supermicro's image; tries the result in front of the real BMC; flashes it."
 
 [dependencies]
 anyhow = "1"
