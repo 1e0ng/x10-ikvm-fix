@@ -7,6 +7,7 @@
 //!   its scripts' requests as the header `CSRF_TOKEN`.
 //! - **A script's question** ([`Bmc::post`]), through Prototype 1.5.0's `Ajax.Request`, posted to `/cgi/ipmi.cgi` as
 //!   `OP.XML=(0,0)&time_stamp=…` ([`ajax_body`]), answered in XML ([`element`]).
+//! - **The BMC's restart** ([`Bmc::reset`]), as Maintenance > Unit Reset does it.
 //! - **Redfish** ([`redfish`]), signed in with HTTP Basic, as its clients do, apart from the web interface's session.
 //!
 //! Every connection takes the BMC only as the login's [`Trust`](crate::tls::Trust) says, before the password goes out.
@@ -18,6 +19,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use rustls::ClientConfig;
 
 use crate::time::js_date;
+
+/// Maintenance > Unit Reset, by its page's `url_name`, and what the page posts to: the BMC restarts.
+pub const RESET_PAGE: &str = "main_bmcreset";
+pub const RESET_CGI: &str = "/cgi/BMCReset.cgi";
 
 /// The BMC's web interface, a login there, and whom to take for the BMC. Its `Debug` shows no password.
 pub struct Login {
@@ -228,6 +233,32 @@ impl Bmc {
     /// Opens the page `name` as the menu does: its status and the page. A page it answers with a success gives the
     /// session its CSRF token and address, and is an error without a token; one it answers otherwise changes nothing.
     pub async fn visit(&mut self, name: &str) -> Result<(reqwest::StatusCode, String)> {
+        let (url, status, page) = self.get_page(name).await?;
+        if status.is_success() {
+            self.token = csrf_of(&page).with_context(|| format!("the BMC's page {name}"))?;
+            self.page = url;
+        }
+        Ok((status, page))
+    }
+
+    /// Whether the BMC still knows this session, asked for its page `name`: one it knows gets the page, with a CSRF
+    /// token, and any other a page that calls `logout_alert`. It keeps its sessions in memory, so one that has restarted
+    /// knows none from before (3.90's own answers, in an emulator). The session is left as it was; any other answer is an
+    /// error.
+    pub async fn known(&self, name: &str) -> Result<bool> {
+        let (_, status, page) = self.get_page(name).await?;
+        if !status.is_success() {
+            bail!("the BMC answered {name} with HTTP {status}");
+        }
+        match csrf_of(&page) {
+            Ok(_) => Ok(true),
+            Err(_) if page.contains("logout_alert") => Ok(false),
+            Err(error) => Err(error.context(format!("the BMC's page {name}"))),
+        }
+    }
+
+    /// GETs the page `name` as the menu does, the session left as it was: its address, its status and the page.
+    async fn get_page(&self, name: &str) -> Result<(String, reqwest::StatusCode, String)> {
         let url = format!("{}/cgi/url_redirect.cgi?url_name={name}", self.url);
         let answer = self
             .client
@@ -239,11 +270,7 @@ impl Bmc {
             .with_context(|| format!("opening the BMC's page {name}"))?;
         let status = answer.status();
         let page = answer.text().await?;
-        if status.is_success() {
-            self.token = csrf_of(&page).with_context(|| format!("the BMC's page {name}"))?;
-            self.page = url;
-        }
-        Ok((status, page))
+        Ok((url, status, page))
     }
 
     /// Posts `body` to `path` as the pages' scripts do, through Prototype's `Ajax.Request`, waiting `within` at most
@@ -320,6 +347,43 @@ impl Bmc {
         let status = answer.status();
         let bytes = answer.bytes().await.with_context(|| format!("reading the BMC's {path}"))?;
         Ok((status, bytes.to_vec()))
+    }
+
+    /// Restarts the BMC as its "Unit Reset" page does, at Unix time `at`: the page opened, `GET /cgi/op.cgi` as its
+    /// jQuery asks it, then `POST /cgi/BMCReset.cgi`. The session ends with it; the server carries on. What the BMC
+    /// answered, said. An answer cut short, no HTTP answer at all or a server's error, is taken for a restart begun, as
+    /// the restart stops the very program that answers: a real BMC sent back a broken answer though it restarted, and
+    /// 3.90 in an emulator a 500. What it does next says whether it did. Any other HTTP error is an error.
+    pub async fn reset(mut self, at: i64) -> Result<String> {
+        let (status, _) = self.visit(RESET_PAGE).await?;
+        if !status.is_success() {
+            bail!("the BMC answered {RESET_PAGE} with HTTP {status}: not restarted");
+        }
+        let answer = self
+            .client
+            .get(format!("{}/cgi/op.cgi", self.url))
+            .header("Cookie", format!("SID={}", self.sid))
+            .header("Referer", &self.page)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Accept", "*/*")
+            .header("CSRF_TOKEN", &self.token)
+            .send()
+            .await
+            .context("asking the BMC's /cgi/op.cgi")?;
+        if !answer.status().is_success() {
+            bail!("the BMC answered /cgi/op.cgi with HTTP {}: not restarted", answer.status());
+        }
+        let body = format!("time_stamp={}", encode_uri_component(&js_date(at)));
+        match self.post(RESET_CGI, body, Duration::from_secs(60)).await {
+            Ok((status, text)) if status.is_success() => Ok(format!("it answered: {}", text.trim())),
+            Ok((status, _)) if status.is_server_error() => Ok(format!(
+                "its answer cut short (HTTP {status}), as a BMC's is as it restarts: what it does next says whether it did"
+            )),
+            Ok((status, _)) => bail!("the BMC answered {RESET_CGI} with HTTP {status}: not restarted"),
+            Err(error) => Ok(format!(
+                "its answer cut short ({error:#}), as a BMC's is as it restarts: what it does next says whether it did"
+            )),
+        }
     }
 
     /// Signs out as the menu's "Logout" does, at Unix time `at`.

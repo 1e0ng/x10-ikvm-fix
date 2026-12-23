@@ -16,10 +16,11 @@ A fix for the HTML5 iKVM console of Supermicro X10 boards whose BMC runs ATEN's 
 The tool patches your own copy of Supermicro's firmware. It can show you the patched console in front of your real BMC
 before anything is flashed, and then flash it the way the BMC's own Firmware Update page does. It is written in Rust.
 
-> **Don't flash with version 0.1.0 or 0.2.0.** They can crash the BMC in the middle of its own update. On 23 Dec 2026 a
-> build with the same fault did, and that BMC no longer starts. Version 0.2.1 takes the update's steps at the pace of the
-> BMC's own page, but it hasn't flashed a real BMC yet. The preview needs no flash and carries none of this risk. See
-> [What was tested](#what-was-tested-and-how).
+> **Don't flash with a version before 0.2.2.** Versions 0.1.0 and 0.2.0 can crash the BMC in the middle of its own
+> update. On 23 Dec 2026 a build with the same fault did, and that BMC no longer starts. Version 0.2.1 only made this
+> less likely. The cause is a BMC that has run short of memory, so version 0.2.2 restarts the BMC before the update.
+> That works in an emulator, but it hasn't flashed a real BMC yet. The preview needs no flash and carries none of this
+> risk. See [What was tested](#what-was-tested-and-how).
 
 **Supported firmware: exactly one file.** It is Supermicro's `REDFISH_X10_390_20200717_unsigned.zip`, 27,243,801
 bytes, with this SHA-256:
@@ -142,10 +143,15 @@ cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
    ```
 
 6. **Flash** by adding `--write`, once you have read [the risks](#risks-and-the-way-back): a flash can leave the BMC
-   dead, and the preview gives you the same console without one. The tool takes the same steps as Maintenance > Firmware
-   Update in the BMC's web interface, with Preserve Configuration, Preserve SDR and Preserve SSL all kept. It then waits
-   for the BMC to restart and checks it: the Redfish version, the same login, the patched page and scripts, and the same
-   certificate.
+   dead, and the preview gives you the same console without one. The tool first restarts the BMC, so that the update
+   finds it with enough memory. It stops there, with nothing written, unless the BMC really has restarted: it must go
+   away, come back, and no longer know the session from before. Then the tool takes the same steps as Maintenance >
+   Firmware Update in the BMC's web interface, with Preserve Configuration, Preserve SDR and Preserve SSL all kept. It
+   waits for the BMC to restart once more and checks it: the Redfish version, the same login, the patched page and
+   scripts, and the same certificate.
+
+   Leave the BMC alone while this runs. Close its web interface in every browser, and stop any monitoring that asks it
+   for something.
 
 ## What was tested, and how
 
@@ -191,22 +197,39 @@ earlier build of version 0.2.0's console, on the BMC that version 0.1.0 was test
 - **The preview worked.** Through the preview proxy, the console was opened on a phone and looked right. It still showed
   the dialog. The build without the dialog wasn't looked at on a phone before the flash.
 - **The flash failed, and that BMC no longer starts.** What happened was read afterwards from its memory and its flash
-  chip, from the host:
-  - The cause is how the update works. When its upload page opens, the BMC empties its file cache. The flash then erases
-    the root filesystem block by block, while the web server and init still run from it. Code that isn't in memory by the
-    time its block is erased can't be read any more.
-  - The likely trigger was this tool. The BMC's own page opens the progress page 1 s after the flash's start. The tool
-    waited 60 s for an answer to the start, which never came, and only then opened the progress page, on a new HTTPS
-    connection.
-  - By then the first 172 of the root filesystem's 233 blocks were erased. Reading 23 pages of libcrypto failed, those
-    with the TLS handshake's code, and the tool's connection was cut in its handshake. Then reading 21 pages of libc
-    failed, init died, and the kernel stopped. That the one led to the other is an inference; each is on record.
+  chip, from the host, and then made to happen again in an emulator:
+  - The BMC had run short of memory. It had been up for 8.6 days, and the 32 MB upload took more than was left, so its
+    kernel had thrown program code out of memory. That is harmless as a rule, because the code is read again from the
+    flash chip when it is needed.
+  - The update erases the root filesystem block by block, while the web server and init still run from it. Once its
+    block is erased, code that isn't in memory can't be read any more.
+  - The tool waited 60 s for an answer to the flash's start, which never came, and then opened the progress page on a
+    new HTTPS connection. The web server needed TLS code that had been thrown out and was erased by then, and died.
+    That woke init, which needed erased code too, and the kernel stopped: "Attempted to kill init!".
   - Nothing of the new image had been written, so the image didn't cause this. The boot loader is whole.
 - **The flash of 14 Dec 2026 ran the same risk.** Its start wasn't answered within 60 s either, and no progress was
-  read. It got through all the same, so the wait alone doesn't decide it.
+  read. It seems to have got through by luck.
 
-**Version 0.2.1** opens the progress page after 1 s, answered or not, as the BMC's own page does. That is tested against
-the stand-in for the BMC alone. The update still erases the system it runs from, so a flash can still fail.
+**In an emulator, 23 Dec 2026.** QEMU's `supermicrox11-bmc` machine ran a copy of that BMC's flash chip, with what the
+failed update had erased filled in again. Each run flashed a fresh copy, with the BMC's memory made short by a given
+amount first:
+
+| Memory short by | 0.2.0 waits 60 s | 0.2.1 goes on after 1 s | 0.2.2 restarts the BMC first |
+|---|---|---|---|
+| nothing, just started | whole | | |
+| 10 MB | crashed | written, but init lost code | whole |
+| 11 MB | crashed | written, but init lost code | whole |
+| 12 MB | crashed | whole | whole |
+| 13 MB and more | out of memory in the upload, nothing written | | whole, 14 MB short |
+
+"Whole" means that every block was written, the BMC came back, and every check of the tool passed. "Crashed" is the real
+BMC's own end, "Attempted to kill init!", with nothing of the new image written. Version 0.2.2 made the runs at 10, 11
+and 12 MB in its own column. All the others were made by the private tool that this repository was extracted from, which
+took the same steps. A BMC that was restarted first threw no code out of memory in any of its runs.
+
+**Version 0.2.2** therefore restarts the BMC before the update, as the BMC's own Unit Reset page does. A BMC that has
+just started keeps all its code in memory through the upload. The tool does this only once it holds the update's lock,
+so it never restarts a BMC that someone else is updating. It hasn't flashed a real BMC yet.
 
 The code is formatted with rustfmt, as `rustfmt.toml` sets it: run `cargo fmt --all` before a commit, and
 `cargo fmt --all --check` to check. `.git-blame-ignore-revs` lists the commit that only formatted it, for
@@ -263,7 +286,8 @@ Make the diffs against them with `diff -U1`, then give the new SHA-256s in `src/
 
 Flashing a BMC can leave it unusable. You flash at your own risk.
 
-- The update erases the system the BMC is running from, so it can crash part-way, as it did on 23 Dec 2026. The server
+- The update erases the system the BMC is running from, so it can crash part-way, as it did on 23 Dec 2026. Version
+  0.2.2 removes the cause of that crash, but a power cut in the middle would leave the BMC the same way. The server
   itself kept running, but such a BMC needs step 4 below. Have an SPI programmer for its chip at hand before you flash.
 - Supermicro's guide warns that once the BMC enters update mode, the server will reboot even if you cancel the update.
   Flash when the server may restart.

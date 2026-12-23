@@ -29,7 +29,8 @@ use x10_ikvm_fix::patch::Firmware;
 use x10_ikvm_fix::preview::Log;
 use x10_ikvm_fix::{sha256, testing, tls};
 
-/// The login, the session's cookie and its CSRF token, in the stand-in.
+/// The login, the cookie of the first session (each restart ends its sessions, and one after it has an `x` more), and the
+/// CSRF token, in the stand-in.
 const PASSWORD: &str = "s3cr3t-Pa55word";
 const SID: &str = "abcdefghijklmno";
 const TOKEN: &str = "a-csrf-token-0123456789";
@@ -307,6 +308,25 @@ enum Starts {
     RefusedLate,
 }
 
+/// What the stand-in does when it is reset before the update.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Resets {
+    /// Restarts, forgetting its lock, its mode and what was uploaded.
+    Restarts,
+    /// The same, its answer the web server's own error, as the restart stops the program that answers.
+    CutShort,
+    /// Says so and goes on running.
+    Not,
+    /// Refuses, as for a token it doesn't know.
+    Refused,
+    /// Answers nobody for a while and goes on running, as one short of memory may.
+    Slow,
+    /// Restarts, its pages answered with an error from then on.
+    Broken,
+    /// Goes away for good.
+    NeverBack,
+}
+
 /// A request the stand-in was sent, and when.
 #[derive(Debug, Clone)]
 struct Call {
@@ -336,7 +356,9 @@ impl Running {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Down {
     Up,
-    Until(Instant),
+    /// Drops this many more, connections and requests alike, then answers again: counted, not timed, so that a busy
+    /// machine can't miss it.
+    Dropping(u32),
     Forever,
 }
 
@@ -349,6 +371,12 @@ struct State {
     preserved: Option<String>,
     progress: u32,
     down: Down,
+    /// How many times it has restarted, each time forgetting its sessions.
+    restarts: usize,
+    /// Restarted, and sent nothing big since: what its memory is short of after days of running, it has now.
+    fresh: bool,
+    /// Whether it was so when it took the upload.
+    took_fresh: Option<bool>,
 }
 
 struct StandIn {
@@ -356,6 +384,7 @@ struct StandIn {
     upload: Upload,
     after: After,
     starts: Starts,
+    resets: Resets,
     calls: Mutex<Vec<Call>>,
     state: Mutex<State>,
 }
@@ -424,6 +453,10 @@ impl StandIn {
     }
 
     async fn starting(upload: Upload, after: After, starts: Starts) -> Arc<StandIn> {
+        StandIn::resetting(upload, after, starts, Resets::Restarts).await
+    }
+
+    async fn resetting(upload: Upload, after: After, starts: Starts, resets: Resets) -> Arc<StandIn> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let state = State {
             running: Running::of(&built().bin),
@@ -434,12 +467,16 @@ impl StandIn {
             preserved: None,
             progress: 0,
             down: Down::Up,
+            restarts: 0,
+            fresh: false,
+            took_fresh: None,
         };
         let bmc = Arc::new(StandIn {
             origin: format!("http://{}", listener.local_addr().unwrap()),
             upload,
             after,
             starts,
+            resets,
             calls: Mutex::default(),
             state: Mutex::new(state),
         });
@@ -481,12 +518,12 @@ impl StandIn {
     fn down(&self) -> bool {
         let mut state = self.state.lock().unwrap();
         match state.down {
-            Down::Up => false,
-            Down::Until(until) if Instant::now() >= until => {
-                state.down = Down::Up;
-                false
+            Down::Up | Down::Dropping(0) => false,
+            Down::Dropping(left) => {
+                state.down = Down::Dropping(left - 1);
+                true
             }
-            Down::Until(_) | Down::Forever => true,
+            Down::Forever => true,
         }
     }
 
@@ -516,16 +553,17 @@ impl StandIn {
             body: body.clone(),
         });
         let text = String::from_utf8_lossy(&body).into_owned();
-        let signed_in = cookie == format!("SID={SID}");
-        let csrf = signed_in && token == TOKEN;
         let mut state = self.state.lock().unwrap();
+        let session = format!("SID={SID}{}", "x".repeat(state.restarts));
+        let signed_in = cookie == session;
+        let csrf = signed_in && token == TOKEN;
         match (method.as_str(), path.as_str()) {
             ("GET", "/") => answer(200, &[("content-type", "text/html")], "<html><body>the login page</body></html>"),
             ("POST", "/cgi/login.cgi") if text == format!("name=ADMIN&pwd={PASSWORD}") => answer(
                 200,
                 &[
                     ("set-cookie", "SID=; expires=Thursday,01-Jan-1970 00:00:00 GMT; ;Secure; HttpOnly"),
-                    ("set-cookie", &format!("SID={SID}; path=/ ; ;Secure; HttpOnly")),
+                    ("set-cookie", &format!("{session}; path=/ ; ;Secure; HttpOnly")),
                 ],
                 "<script>self.location = \"../cgi/url_redirect.cgi?url_name=mainmenu\";</script>",
             ),
@@ -547,6 +585,9 @@ impl StandIn {
                     json!({"Id": "BMC", "Status": {"State": "Enabled", "Health": "OK"}, "Version": state.running.version})
                 };
                 answer(200, &[("content-type", "application/json")], json.to_string())
+            }
+            ("GET", "/cgi/url_redirect.cgi") if self.resets == Resets::Broken && state.restarts > 0 => {
+                answer(500, &[], "")
             }
             (_, _) if !signed_in => answer(200, &[], "<html><body onload= 'logout_alert()'></body></html>"),
             ("GET", "/cgi/url_redirect.cgi") => {
@@ -596,9 +637,37 @@ impl StandIn {
                 match self.upload {
                     Upload::Refuses(alert) => answer(200, &[("content-type", "text/html")], refusal_page(alert)),
                     Upload::Takes => {
+                        state.took_fresh = Some(state.fresh);
+                        state.fresh = false;
                         state.uploaded = Some(file);
                         answer(200, &[("content-type", "text/html")], check_page())
                     }
+                }
+            }
+            ("GET", "/cgi/op.cgi") => answer(200, &[], ""),
+            // It restarts whatever it does then, forgetting its sessions, its lock, its mode and what was uploaded.
+            ("POST", "/cgi/BMCReset.cgi") if csrf => {
+                match self.resets {
+                    Resets::Not => return answer(200, &[], ""),
+                    Resets::Refused => return answer(403, &[], ""),
+                    Resets::Slow => {
+                        state.down = Down::Dropping(3);
+                        return answer(200, &[], "");
+                    }
+                    Resets::Restarts | Resets::CutShort | Resets::Broken | Resets::NeverBack => {}
+                }
+                state.restarts += 1;
+                state.locked = false;
+                state.update_mode = false;
+                state.uploaded = None;
+                state.fresh = true;
+                state.down = match self.resets {
+                    Resets::NeverBack => Down::Forever,
+                    _ => Down::Dropping(3),
+                };
+                match self.resets {
+                    Resets::CutShort => answer(500, &[], ""),
+                    _ => answer(200, &[("content-type", "text/html")], "\n"),
                 }
             }
             ("POST", "/cgi/oem_firmware_update.cgi") if csrf && self.starts == Starts::RefusedLate => {
@@ -623,11 +692,8 @@ impl StandIn {
                         After::Unwritten => state.running.version = "3.89".to_string(),
                         After::NeverBack => {}
                     }
-                    state.down = if self.after == After::NeverBack {
-                        Down::Forever
-                    } else {
-                        Down::Until(Instant::now() + Duration::from_millis(300))
-                    };
+                    state.restarts += 1;
+                    state.down = if self.after == After::NeverBack { Down::Forever } else { Down::Dropping(3) };
                 }
                 xml(&format!("<percent>{percent}</percent>"))
             }
@@ -652,6 +718,7 @@ const QUICK: Timing = Timing {
     away_within: Duration::from_secs(5),
     back_every: Duration::from_millis(50),
     back_within: Duration::from_millis(1500),
+    answer_within: Duration::from_secs(5),
     settle: Duration::from_millis(10),
     verify_tries: 3,
     verify_every: Duration::from_millis(100),
@@ -751,16 +818,17 @@ async fn the_dry_run_checks_the_image_reads_the_bmc_and_touches_no_update_page()
         assert!(lines.iter().any(|said| said == line), "{line:?} in {lines:#?}");
     }
     let steps: Vec<&String> = lines.iter().filter(|line| line.starts_with("  ")).collect();
-    assert_eq!(steps.len(), 8, "{lines:#?}");
-    assert!(steps[0].contains("GET /cgi/url_redirect.cgi?url_name=main_fw_update, then POST /cgi/ipmi.cgi LOCK_UPLOAD_FW.XML=(0,0)&time_stamp=…"));
+    assert_eq!(steps.len(), 9, "{lines:#?}");
+    assert!(steps[0].starts_with("  0. the restart first: the lock as in step 1, so never under another's update; then GET /cgi/url_redirect.cgi?url_name=main_bmcreset, GET /cgi/op.cgi and POST /cgi/BMCReset.cgi, its \"Unit Reset\"; gone and back as in step 7; then 60 s, and on only if the BMC doesn't know that session any more, "), "{}", steps[0]);
+    assert!(steps[1].contains("GET /cgi/url_redirect.cgi?url_name=main_fw_update, then POST /cgi/ipmi.cgi LOCK_UPLOAD_FW.XML=(0,0)&time_stamp=…"));
     assert!(
-        steps[2].contains(
+        steps[3].contains(
             "POST /cgi/oem_firmware_upload.cgi, multipart/form-data, form1 = TEST_ikvm-fix.bin (33554432 bytes"
         )
     );
-    assert!(steps[4].contains("preserve_config=1&preserve_sdr=1&preserve_ssl=1"), "{}", steps[4]);
-    assert!(steps[5].contains("POST /cgi/upgrade_process.cgi fwtype=0&time_stamp=… every 3 s, each 6 s at most, until it reads 100, 20 minutes at most"), "{}", steps[5]);
-    assert!(steps[6].contains("every 10 s until it doesn't answer, 5 minutes at most, then every 20 s until it answers again, 10 minutes at most"), "{}", steps[6]);
+    assert!(steps[5].contains("preserve_config=1&preserve_sdr=1&preserve_ssl=1"), "{}", steps[5]);
+    assert!(steps[6].contains("POST /cgi/upgrade_process.cgi fwtype=0&time_stamp=… every 3 s, each 6 s at most, until it reads 100, 20 minutes at most"), "{}", steps[6]);
+    assert!(steps[7].contains("every 10 s until it doesn't answer, 5 minutes at most, then every 20 s until it answers again, 10 minutes at most"), "{}", steps[7]);
     says_no_secret(&lines);
 }
 
@@ -786,6 +854,15 @@ async fn write_takes_the_pages_steps_in_order_keeps_all_three_preserve_options_a
         "GET /redfish/v1/UpdateService/SmcFirmwareInventory/BMC",
         "GET /cgi/url_redirect.cgi?url_name=main_fw_update",
         "POST /cgi/ipmi.cgi LOCK_UPLOAD_FW.XML",
+        // The restart first, by the session with the lock, which it frees.
+        "GET /cgi/url_redirect.cgi?url_name=main_bmcreset",
+        "GET /cgi/op.cgi",
+        "POST /cgi/BMCReset.cgi",
+        // Asked by that session again, which the BMC no longer knows once it has restarted.
+        "GET /cgi/url_redirect.cgi?url_name=main_fw_update",
+        "POST /cgi/login.cgi",
+        "GET /cgi/url_redirect.cgi?url_name=main_fw_update",
+        "POST /cgi/ipmi.cgi LOCK_UPLOAD_FW.XML",
         "GET /cgi/url_redirect.cgi?url_name=topmenu_fw_update",
         "GET /cgi/url_redirect.cgi?url_name=main_fw_upload",
         "POST /cgi/oem_firmware_upload.cgi",
@@ -802,6 +879,7 @@ async fn write_takes_the_pages_steps_in_order_keeps_all_three_preserve_options_a
         "GET /cgi/logout.cgi",
     ]);
     assert_eq!(asked, expected, "{lines:#?}");
+    assert_eq!(bmc.state.lock().unwrap().took_fresh, Some(true), "the upload went to a BMC just restarted");
 
     // The upload: the image whole as its file, as a browser sends it, then the upload page's token.
     let upload = calls.iter().find(|call| call.target == "/cgi/oem_firmware_upload.cgi").unwrap();
@@ -822,7 +900,7 @@ async fn write_takes_the_pages_steps_in_order_keeps_all_three_preserve_options_a
         .iter()
         .filter(|call| !call.target.starts_with("/redfish/") && call.target != "/" && call.target != "/cgi/login.cgi")
     {
-        assert_eq!(call.cookie, format!("SID={SID}"), "{} {}", call.method, call.target);
+        assert!(call.cookie.starts_with(&format!("SID={SID}")), "{} {}", call.method, call.target);
         if call.method == "POST" && call.target != "/cgi/oem_firmware_upload.cgi" {
             assert_eq!(call.token, TOKEN, "{} {}", call.method, call.target);
         }
@@ -831,6 +909,8 @@ async fn write_takes_the_pages_steps_in_order_keeps_all_three_preserve_options_a
     assert!(calls.iter().any(|call| call.target == "/"), "it answered again");
     for line in [
         "ok the update lock is this session's",
+        "done POST /cgi/BMCReset.cgi, its \"Unit Reset\", before the update: it answered: ",
+        "ok the BMC has restarted: it doesn't know the session from before its reset any more",
         "ok the BMC is in update mode, its upload page open",
         "done POST /cgi/oem_firmware_upload.cgi, multipart/form-data: form1 = TEST_ikvm-fix.bin, 33554432 bytes, then CSRF_TOKEN: HTTP 200",
         "ok the BMC took the image: it answered main_fw_check_version, the image uploaded and not written",
@@ -858,6 +938,97 @@ async fn write_takes_the_pages_steps_in_order_keeps_all_three_preserve_options_a
     assert!(lines.iter().any(|line| line.starts_with("ok the BMC is restarting: it stopped answering")), "{lines:#?}");
     assert!(lines.iter().any(|line| line.starts_with("ok the BMC answers again, ")), "{lines:#?}");
     says_no_secret(&lines);
+}
+
+/// What the BMC is left with where the update isn't begun: no upload, and no flash.
+fn nothing_uploaded(bmc: &StandIn, lines: &[String]) {
+    let asked = asked(&bmc.calls());
+    for update in ["topmenu_fw_update", "main_fw_upload", "oem_firmware_upload.cgi", "oem_firmware_update.cgi"] {
+        assert!(asked.iter().all(|call| !call.contains(update)), "{update}: {asked:#?} {lines:#?}");
+    }
+    says_no_secret(lines);
+}
+
+/// A restart in the middle of another's update would leave the BMC half a system.
+#[tokio::test]
+async fn a_bmc_another_is_updating_is_neither_restarted_nor_flashed() {
+    let bmc = StandIn::start(Upload::Takes, After::ComesBack).await;
+    bmc.state.lock().unwrap().locked = true;
+    let dir = tempfile::tempdir().unwrap();
+    let image = build_in(dir.path());
+    let (lines, log) = collected();
+    assert!(!flash::write(&bmc.login(), &image, &built().firmware, &QUICK, &log).await.unwrap());
+    let lines = lines.lock().unwrap().clone();
+    nothing_uploaded(&bmc, &lines);
+    let asked = asked(&bmc.calls());
+    assert!(asked.iter().all(|call| !call.contains("BMCReset.cgi") && !call.contains("main_bmcreset")), "{asked:#?}");
+    assert!(asked.last().unwrap().starts_with("GET /cgi/logout.cgi"), "{asked:#?}");
+    assert!(
+        lines.iter().any(|line| line
+            == "NOT OK the BMC's update lock is taken: another update is under way (main_fw_update's \"occupied\")"),
+        "{lines:#?}"
+    );
+    assert_eq!(lines.last().unwrap(), "Nothing was written, and the BMC wasn't restarted");
+}
+
+/// One that has run for days is too short of memory for an update: it isn't begun but on a BMC known to have restarted.
+/// One only slow to answer for a while goes away and comes back too, and still knows the session from before.
+#[tokio::test]
+async fn a_bmc_that_doesnt_restart_before_the_update_or_doesnt_come_back_isnt_flashed() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = build_in(dir.path());
+    let timing = Timing { away_within: Duration::from_millis(500), ..QUICK };
+    let locked = "Nothing was written. The update lock was this session's, which the BMC's restart frees";
+    for (resets, said, left) in [
+        (Resets::Not, "NOT OK the BMC still answers 0.5 s after its reset: it hasn't restarted", locked),
+        (
+            Resets::Refused,
+            "NOT OK the BMC isn't restarted, so nothing is flashed: the BMC answered /cgi/BMCReset.cgi with HTTP 403 Forbidden: not restarted",
+            locked,
+        ),
+        (
+            Resets::Slow,
+            "NOT OK the BMC still knows the session from before its reset: it was slow to answer, and hasn't restarted",
+            locked,
+        ),
+        (
+            Resets::Broken,
+            "NOT OK whether the BMC has restarted can't be told: the BMC answered main_fw_update with HTTP 500 Internal Server Error",
+            locked,
+        ),
+        (
+            Resets::NeverBack,
+            "NOT OK the BMC didn't come back within 1.5 s of going away",
+            "Nothing was written: the update wasn't begun",
+        ),
+    ] {
+        let bmc = StandIn::resetting(Upload::Takes, After::ComesBack, Starts::Answered, resets).await;
+        let (lines, log) = collected();
+        assert!(!flash::write(&bmc.login(), &image, &built().firmware, &timing, &log).await.unwrap(), "{resets:?}");
+        let lines = lines.lock().unwrap().clone();
+        nothing_uploaded(&bmc, &lines);
+        assert!(lines.iter().any(|line| line == said), "{resets:?}: {lines:#?}");
+        assert!(lines.last().unwrap().starts_with(left), "{resets:?}: {lines:#?}");
+    }
+}
+
+/// The restart stops the very program that answers for it: what the BMC does next says whether it restarted.
+#[tokio::test]
+async fn a_reset_answered_with_the_web_servers_error_is_a_restart_begun() {
+    let bmc = StandIn::resetting(Upload::Takes, After::ComesBack, Starts::Answered, Resets::CutShort).await;
+    let dir = tempfile::tempdir().unwrap();
+    let image = build_in(dir.path());
+    let (lines, log) = collected();
+    let flashed = flash::write(&bmc.login(), &image, &built().firmware, &QUICK, &log).await.unwrap();
+    let lines = lines.lock().unwrap().clone();
+    assert!(flashed, "{lines:#?}");
+    assert_eq!(bmc.state.lock().unwrap().took_fresh, Some(true), "{lines:#?}");
+    assert!(
+        lines.iter().any(|line| line.starts_with(
+            "done POST /cgi/BMCReset.cgi, its \"Unit Reset\", before the update: its answer cut short (HTTP 500"
+        )),
+        "{lines:#?}"
+    );
 }
 
 /// The BMC erases the system it runs from. Its own page opens the progress page 1 s after the flash's start, answered or
@@ -1032,11 +1203,12 @@ fn the_plan_names_each_request_and_the_check_after() {
     let path = build_in(dir.path());
     let image = checked(&path, &built().firmware).unwrap();
     let steps = plan(&image, "https://192.0.2.10", &Timing::BMC);
-    assert_eq!(steps.len(), 8);
-    assert!(steps[4].ends_with("; on after 1 s, answered or not, as its page goes on"), "{}", steps[4]);
-    assert!(steps[6].contains("GET https://192.0.2.10/ on a new connection every 10 s"), "{}", steps[6]);
+    assert_eq!(steps.len(), 9);
+    assert!(steps[0].starts_with("0. the restart first: "), "{}", steps[0]);
+    assert!(steps[5].ends_with("; on after 1 s, answered or not, as its page goes on"), "{}", steps[5]);
+    assert!(steps[7].contains("GET https://192.0.2.10/ on a new connection every 10 s"), "{}", steps[7]);
     assert_eq!(
-        steps[7],
+        steps[8],
         "8. the check, after 60 s: GET /redfish/v1/Managers/1, FirmwareVersion 3.90; POST /cgi/login.cgi, the same login; GET /cgi/url_redirect.cgi?url_name=man_ikvm_html5_bootstrap; GET /novnc/include/keyboard.js, each the image's by its SHA-256; the certificate served the one served before; GET /cgi/logout.cgi"
     );
 }

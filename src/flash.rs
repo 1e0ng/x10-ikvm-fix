@@ -3,6 +3,13 @@
 //! Each step is taken as the update's pages take it, read offline from 3.90's own web filesystem with this crate's
 //! cramfs reader, and their CGIs' strings and code read from the same image, never by opening them on a BMC:
 //!
+//! 0. **The BMC restarted first** ([`fresh`]), as its "Unit Reset" page does it, by a session that has the update's
+//!    lock, so never under another's update. Its Linux has 79 MB on the X10DRG-Q, the upload takes 32 of them, and the
+//!    flash erases the system the BMC runs from: one that has run for days throws program code out of its memory for the
+//!    upload, then can't read it back. A real BMC died of that on 23 Dec 2026; in an emulator 3.90 does so again and
+//!    again when its memory is short, and got through each time it had just restarted. The update goes on only once
+//!    the BMC doesn't know the session from before any more: the lock alone would refuse it too, as only a restart frees
+//!    it.
 //! 1. **The lock.** `main_fw_update`, Maintenance > Firmware Update, whose button posts `LOCK_UPLOAD_FW.XML` to
 //!    `/cgi/ipmi.cgi` and goes on only on `<LOCK_FW_UPLOAD RES="1"/>`; any other answer is another update's lock.
 //! 2. **Update mode.** The lock's answer loads `topmenu_fw_update`, the menu without its menus, whose frame opens
@@ -19,9 +26,9 @@
 //!    `preserve_config`, deletes the SDR for a 0 in `preserve_sdr`, and deletes the SSL certificate for a 0 in
 //!    `preserve_ssl`, or for no `preserve_ssl` at all; then it forks the flash. Its answer may not end while the flash
 //!    runs, and the page doesn't wait for it: 1 s after the post it goes on to `main_fw_upgrade`, and so does this.
-//!    The BMC erases the very system it runs from, and what its web server needs must be in its memory before the erase
-//!    reaches it. Up to version 0.2.0 this waited 60 s for that answer: on 23 Dec 2026 a BMC crashed as this then opened
-//!    a connection, the TLS code it needed erased already.
+//!    What the BMC's web server needs must be in its memory before the erase reaches it. Up to version 0.2.0 this waited
+//!    60 s for that answer: on 23 Dec 2026 a BMC crashed as this then opened a connection, the TLS code it needed thrown
+//!    out and erased.
 //! 5. **The flash.** `main_fw_upgrade` asks `/cgi/upgrade_process.cgi` with `fwtype=0` every 3 s, 6 s each at most,
 //!    its answer `<IPMI><percent>N</percent></IPMI>` ([`progress`]), until it reads 100 or more; that asking, an
 //!    administrator's, has the BMC restart onto the new firmware.
@@ -50,7 +57,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use reqwest::StatusCode;
 
-use crate::bmc::{self, Bmc, Login, ajax_body, element, encode_uri_component};
+use crate::bmc::{self, Bmc, Login, RESET_CGI, RESET_PAGE, ajax_body, element, encode_uri_component};
 use crate::image::Image;
 use crate::patch::{self, BUILT_BY, Firmware};
 use crate::preview::Log;
@@ -138,12 +145,13 @@ pub struct Timing {
     /// How long the flash may take, and how many askings in a row may fail before the BMC is taken for gone.
     pub flash_within: Duration,
     pub progress_failures: u32,
-    /// After the flash, how often and how long the BMC is looked for going away, then for coming back, a new HTTPS
-    /// connection each time.
+    /// As the BMC restarts, how often and how long it is looked for going away, then for coming back, a new HTTPS
+    /// connection each time; and how long it may take to answer one of them.
     pub away_every: Duration,
     pub away_within: Duration,
     pub back_every: Duration,
     pub back_within: Duration,
+    pub answer_within: Duration,
     /// How long it is left once it answers again before it is checked; and if a check can't be made yet, how many times
     /// it is tried, and how far apart.
     pub settle: Duration,
@@ -167,6 +175,7 @@ impl Timing {
         away_within: Duration::from_secs(5 * 60),
         back_every: Duration::from_secs(20),
         back_within: Duration::from_secs(10 * 60),
+        answer_within: Duration::from_secs(10),
         settle: Duration::from_secs(60),
         verify_tries: 4,
         verify_every: Duration::from_secs(30),
@@ -448,6 +457,12 @@ pub fn plan(checked: &Checked, url: &str, timing: &Timing) -> Vec<String> {
     let pages: Vec<String> = checked.pages.iter().map(|(page, _)| format!("{redirect}{page}")).collect();
     vec![
         format!(
+            "0. the restart first: the lock as in step 1, so never under another's update; then {redirect}{RESET_PAGE}, GET /cgi/op.cgi and POST {RESET_CGI}, \
+             its \"Unit Reset\"; gone and back as in step 7; then {}, and on only if the BMC doesn't know that session any more, as one that has \
+             restarted doesn't. The upload needs nearly all the memory the BMC has, and one that has run for days hasn't got it",
+            waited(timing.settle)
+        ),
+        format!(
             "1. the lock: {redirect}{UPDATE_PAGE}, then POST {IPMI_CGI} {LOCK}=(0,0)&time_stamp=…, on only if it answers <LOCK_FW_UPLOAD RES=\"1\"/>"
         ),
         format!(
@@ -579,7 +594,7 @@ enum Stage {
 impl Stage {
     fn left(self) -> &'static str {
         match self {
-            Stage::Nothing => "Nothing was written: the BMC was only read",
+            Stage::Nothing => "Nothing was written: the update wasn't begun",
             Stage::Locked => {
                 "Nothing was written. The update lock was this session's, which the BMC's restart frees: if another try finds it taken, restart the BMC, \
                  Maintenance > Unit Reset in its web interface"
@@ -659,24 +674,112 @@ fn started(answer: Result<(StatusCode, String)>, log: &Log) -> bool {
     true
 }
 
-/// The flash's steps, signed in as `bmc`, as the update's pages take them, `stage` kept as they go.
-async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Timing, log: &Log) -> Result<Flashed> {
-    let page = |name: &str| format!("GET /cgi/url_redirect.cgi?url_name={name}");
-    let question = Duration::from_secs(60);
+/// The request that opens the page `name`, as a line says it.
+fn page(name: &str) -> String {
+    format!("GET /cgi/url_redirect.cgi?url_name={name}")
+}
 
-    // 1. The lock, asked as main_fw_update's button asks it.
+/// How long the BMC may take over a question.
+const QUESTION: Duration = Duration::from_secs(60);
+
+/// The update's lock, asked as main_fw_update's button asks it: whether it is this session's.
+async fn lock(bmc: &mut Bmc, log: &Log) -> Result<bool> {
     let (status, _) = bmc.visit(UPDATE_PAGE).await?;
     step(log, &page(UPDATE_PAGE), status);
     ensure!(status.is_success(), "the BMC answered {UPDATE_PAGE} with HTTP {status}");
-    let (status, xml) = bmc.post(IPMI_CGI, ajax_body(LOCK, now()), question).await?;
+    let (status, xml) = bmc.post(IPMI_CGI, ajax_body(LOCK, now()), QUESTION).await?;
     step(log, &format!("POST {IPMI_CGI} {LOCK}"), status);
     ensure!(status.is_success(), "the BMC answered {LOCK} with HTTP {status}");
-    if !lock_granted(&xml)? {
-        say(log, "NOT OK the BMC's update lock is taken: another update is under way (main_fw_update's \"occupied\")");
+    let granted = lock_granted(&xml)?;
+    say(
+        log,
+        if granted {
+            "ok the update lock is this session's"
+        } else {
+            "NOT OK the BMC's update lock is taken: another update is under way (main_fw_update's \"occupied\")"
+        },
+    );
+    Ok(granted)
+}
+
+/// The BMC at `login` restarted before the update, by a session that has its update lock, so never under another's
+/// update, as its "Unit Reset" page restarts it; then waited for. Whether it has restarted.
+///
+/// Its Linux has 79 MB on the X10DRG-Q, and the update's upload takes 32 MB of them. One that has run for days hasn't that
+/// much to spare: it throws program code out of its memory, to be read again from its flash when next needed, and the
+/// update then erases that flash. On 23 Dec 2026 a BMC died so, its init's own code gone. One just restarted throws
+/// nothing out.
+///
+/// That it went away and came back isn't enough: one so short of memory may be too slow to answer for a while, and that
+/// looks the same. So it must also have forgotten the session from before its reset, as only a restart makes it.
+async fn fresh(login: &Login, timing: &Timing, log: &Log) -> Result<bool> {
+    let mut bmc = Bmc::login(login).await?;
+    say(log, "done POST /cgi/login.cgi: signed in");
+    let locked = match ready(login, log).await {
+        Ok(true) => lock(&mut bmc, log).await,
+        other => other,
+    };
+    let left = "Nothing was written, and the BMC wasn't restarted";
+    match locked {
+        Ok(true) => {}
+        Ok(false) => {
+            match bmc.logout(now()).await {
+                Ok(()) => say(log, "done GET /cgi/logout.cgi: signed out"),
+                Err(error) => say(log, format!("note: signing out: {error:#}")),
+            }
+            say(log, left);
+            return Ok(false);
+        }
+        Err(error) => {
+            say(log, format!("NOT OK {error:#}"));
+            let _ = bmc.logout(now()).await;
+            say(log, left);
+            return Ok(false);
+        }
+    }
+    let before = bmc.clone();
+    match bmc.reset(now()).await {
+        Ok(answer) => say(log, format!("done POST {RESET_CGI}, its \"Unit Reset\", before the update: {answer}")),
+        Err(error) => {
+            say(log, format!("NOT OK the BMC isn't restarted, so nothing is flashed: {error:#}"));
+            say(log, Stage::Locked.left());
+            return Ok(false);
+        }
+    }
+    match restarted(&login.url, false, "its reset", timing, log).await {
+        Restart::Back => tokio::time::sleep(timing.settle).await,
+        Restart::Never => {
+            say(log, Stage::Locked.left());
+            return Ok(false);
+        }
+        Restart::Gone => {
+            say(log, Stage::Nothing.left());
+            return Ok(false);
+        }
+    }
+    let known = tried(timing, log, "asking with the session from before its reset", || before.known(UPDATE_PAGE)).await;
+    match known {
+        Ok(false) => {
+            say(log, "ok the BMC has restarted: it doesn't know the session from before its reset any more");
+            return Ok(true);
+        }
+        Ok(true) => say(
+            log,
+            "NOT OK the BMC still knows the session from before its reset: it was slow to answer, and hasn't restarted",
+        ),
+        Err(error) => say(log, format!("NOT OK whether the BMC has restarted can't be told: {error:#}")),
+    }
+    say(log, Stage::Locked.left());
+    Ok(false)
+}
+
+/// The flash's steps, signed in as `bmc`, as the update's pages take them, `stage` kept as they go.
+async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Timing, log: &Log) -> Result<Flashed> {
+    // 1. The lock.
+    if !lock(bmc, log).await? {
         return Ok(Flashed::Stopped);
     }
     *stage = Stage::Locked;
-    say(log, "ok the update lock is this session's");
 
     // 2. Update mode, as the lock's answer loads it.
     let (status, _) = bmc.visit(TOPMENU_PAGE).await?;
@@ -726,7 +829,7 @@ async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Tim
     say(log, "ok the BMC took the image: it answered main_fw_check_version, the image uploaded and not written");
 
     // 4. The versions, then the flash's start, as main_fw_check_version asks them.
-    let (status, xml) = bmc.post(IPMI_CGI, ajax_body(VERSIONS, now()), question).await?;
+    let (status, xml) = bmc.post(IPMI_CGI, ajax_body(VERSIONS, now()), QUESTION).await?;
     step(log, &format!("POST {IPMI_CGI} {VERSIONS}"), status);
     ensure!(status.is_success(), "the BMC answered {VERSIONS} with HTTP {status}");
     let (new, old) = fw_versions(&xml)?;
@@ -838,19 +941,27 @@ async fn answers(url: &str, within: Duration) -> bool {
     client.get(format!("{url}/")).send().await.is_ok()
 }
 
-/// After the flash, the BMC at `url` waited for: gone, unless `gone` already, then back. Whether it is back, each wait
-/// said, and if it isn't, what to do.
-async fn restarted(url: &str, gone: bool, firmware: &Firmware, timing: &Timing, log: &Log) -> bool {
-    let probe = timing.away_every.min(timing.back_every).min(Duration::from_secs(10));
+/// How a restart of the BMC ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    Back,
+    /// It answered all along.
+    Never,
+    /// It stopped answering, and didn't answer again in time.
+    Gone,
+}
+
+/// The BMC at `url` waited for as it restarts after `what`: gone, unless `gone` already, then back; each wait said.
+async fn restarted(url: &str, gone: bool, what: &str, timing: &Timing, log: &Log) -> Restart {
     let ended = Instant::now();
     if !gone {
         loop {
             tokio::time::sleep(timing.away_every).await;
-            if !answers(url, probe).await {
+            if !answers(url, timing.answer_within).await {
                 say(
                     log,
                     format!(
-                        "ok the BMC is restarting: it stopped answering {} s after the flash's end",
+                        "ok the BMC is restarting: it stopped answering {} s after {what}",
                         ended.elapsed().as_secs()
                     ),
                 );
@@ -860,29 +971,24 @@ async fn restarted(url: &str, gone: bool, firmware: &Firmware, timing: &Timing, 
                 say(
                     log,
                     format!(
-                        "NOT OK the BMC still answers {} after the flash's end: it hasn't restarted onto the new firmware",
+                        "NOT OK the BMC still answers {} after {what}: it hasn't restarted",
                         waited(timing.away_within)
                     ),
                 );
-                say(
-                    log,
-                    "Restart it, Maintenance > Unit Reset in its web interface, then check it: `x10-ikvm-fix flash --image IMAGE`, without --write, reads what it runs",
-                );
-                return false;
+                return Restart::Never;
             }
         }
     }
     let away = Instant::now();
     loop {
         tokio::time::sleep(timing.back_every).await;
-        if answers(url, probe).await {
+        if answers(url, timing.answer_within).await {
             say(log, format!("ok the BMC answers again, {} s after it stopped", away.elapsed().as_secs()));
-            return true;
+            return Restart::Back;
         }
         if away.elapsed() > timing.back_within {
             say(log, format!("NOT OK the BMC didn't come back within {} of going away", waited(timing.back_within)));
-            say(log, recovery(firmware));
-            return false;
+            return Restart::Gone;
         }
     }
 }
@@ -900,15 +1006,13 @@ pub async fn write(login: &Login, image: &Path, firmware: &Firmware, timing: &Ti
     };
     checked.said.iter().for_each(|line| say(log, line.as_str()));
     let certificate = certificate(login, log).await;
-    let mut bmc = Bmc::login(login).await?;
+    if !fresh(login, timing, log).await? {
+        return Ok(false);
+    }
+    let mut bmc = tried(timing, log, "signing in", || Bmc::login(login)).await?;
     say(log, "done POST /cgi/login.cgi: signed in");
     let mut stage = Stage::Nothing;
-    let flashed = match ready(login, log).await {
-        Ok(true) => steps(&mut bmc, &mut stage, &checked, timing, log).await,
-        Ok(false) => Ok(Flashed::Stopped),
-        Err(error) => Err(error),
-    };
-    let gone = match flashed {
+    let gone = match steps(&mut bmc, &mut stage, &checked, timing, log).await {
         Ok(Flashed::Done(percent)) => {
             say(log, format!("ok the flash is done: its progress read {percent} %"));
             false
@@ -952,8 +1056,19 @@ pub async fn write(login: &Login, image: &Path, firmware: &Firmware, timing: &Ti
             return Ok(false);
         }
     };
-    if !restarted(&login.url, gone, firmware, timing, log).await {
-        return Ok(false);
+    match restarted(&login.url, gone, "the flash's end", timing, log).await {
+        Restart::Back => {}
+        Restart::Never => {
+            say(
+                log,
+                "Restart it onto the new firmware, Maintenance > Unit Reset in its web interface, then check it: `x10-ikvm-fix flash --image IMAGE`, without --write, reads what it runs",
+            );
+            return Ok(false);
+        }
+        Restart::Gone => {
+            say(log, recovery(firmware));
+            return Ok(false);
+        }
     }
     tokio::time::sleep(timing.settle).await;
     verify(login, &checked, certificate.as_deref(), timing, log).await
