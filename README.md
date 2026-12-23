@@ -18,9 +18,9 @@ before anything is flashed, and then flash it the way the BMC's own Firmware Upd
 
 > **Don't flash with a version before 0.2.2.** Versions 0.1.0 and 0.2.0 can crash the BMC in the middle of its own
 > update. On 23 Dec 2026 a build with the same fault did, and that BMC no longer starts. Version 0.2.1 only made this
-> less likely. The cause is a BMC that has run short of memory, so version 0.2.2 restarts the BMC before the update.
-> That works in an emulator, but it hasn't flashed a real BMC yet. The preview needs no flash and carries none of this
-> risk. See [What was tested](#what-was-tested-and-how).
+> less likely. The cause is a BMC that is short of memory, as it can be once its remote console has been used. So
+> version 0.2.2 restarts the BMC before the update. That works in an emulator, but it hasn't flashed a real BMC yet. The
+> preview needs no flash and carries none of this risk. See [What was tested](#what-was-tested-and-how).
 
 **Supported firmware: exactly one file.** It is Supermicro's `REDFISH_X10_390_20200717_unsigned.zip`, 27,243,801
 bytes, with this SHA-256:
@@ -151,7 +151,8 @@ cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
    scripts, and the same certificate.
 
    Leave the BMC alone while this runs. Close its web interface in every browser, and stop any monitoring that asks it
-   for something.
+   for something. Its System page can capture the server's screen by itself as it opens, and that takes the memory the
+   update needs.
 
 ## What was tested, and how
 
@@ -198,9 +199,12 @@ earlier build of version 0.2.0's console, on the BMC that version 0.1.0 was test
   the dialog. The build without the dialog wasn't looked at on a phone before the flash.
 - **The flash failed, and that BMC no longer starts.** What happened was read afterwards from its memory and its flash
   chip, from the host, and then made to happen again in an emulator:
-  - The BMC had run short of memory. It had been up for 8.6 days, and the 32 MB upload took more than was left, so its
-    kernel had thrown program code out of memory. That is harmless as a rule, because the code is read again from the
-    flash chip when it is needed.
+  - The BMC had run short of memory, because its remote console had been used. In the hour and a half before the update,
+    the server's screen had been captured 50 times through the BMC's web interface. Each capture takes memory twice: the
+    console's server held up to 17.6 MB of the 79 MB that the BMC's Linux has, and the web server grew by 6.3 MB for the
+    largest picture and kept that. To make room for this and for the 32 MB upload, the kernel had thrown program code
+    out of memory. That is harmless as a rule, because the code is read again from the flash chip when it is needed.
+  - The BMC had also been up for 8.6 days, but that had nothing to do with it: none of its other programs had grown.
   - The update erases the root filesystem block by block, while the web server and init still run from it. Once its
     block is erased, code that isn't in memory can't be read any more.
   - The tool waited 60 s for an answer to the flash's start, which never came, and then opened the progress page on a
@@ -211,8 +215,20 @@ earlier build of version 0.2.0's console, on the BMC that version 0.1.0 was test
   read. It seems to have got through by luck.
 
 **In an emulator, 23 Dec 2026.** QEMU's `supermicrox11-bmc` machine ran a copy of that BMC's flash chip, with what the
-failed update had erased filled in again. Each run flashed a fresh copy, with the BMC's memory made short by a given
-amount first:
+failed update had erased filled in again. Each run flashed a fresh copy. "Whole" means that every block was written, the
+BMC came back, and every check of the tool passed.
+
+In the first runs, memory was short only before the update, while the screen was captured, as it was that night. The
+emulator has no video to capture, so the kernel was made to keep some memory free in place of what the real console took:
+
+| Version | Captures | Memory kept free meanwhile | Result |
+|---|---|---|---|
+| 0.2.0, waits 60 s | none, or 2 | none | whole |
+| 0.2.0, waits 60 s | 12, or 51 | 16 to 22 MB | the web server died in 4 of 8 runs; the other 4 were whole |
+| 0.2.2, restarts the BMC first | 2 | none | whole |
+| 0.2.2, restarts the BMC first | 12 | 20 MB | whole |
+
+In the other runs, memory was short by a given amount all through the update:
 
 | Memory short by | 0.2.0 waits 60 s | 0.2.1 goes on after 1 s | 0.2.2 restarts the BMC first |
 |---|---|---|---|
@@ -222,10 +238,10 @@ amount first:
 | 12 MB | crashed | whole | whole |
 | 13 MB and more | out of memory in the upload, nothing written | | whole, 14 MB short |
 
-"Whole" means that every block was written, the BMC came back, and every check of the tool passed. "Crashed" is the real
-BMC's own end, "Attempted to kill init!", with nothing of the new image written. Version 0.2.2 made the runs at 10, 11
-and 12 MB in its own column. All the others were made by the private tool that this repository was extracted from, which
-took the same steps. A BMC that was restarted first threw no code out of memory in any of its runs.
+"Crashed" is the real BMC's own end, "Attempted to kill init!", with nothing of the new image written. Version 0.2.2
+made its two rows in the first table, and the runs at 10, 11 and 12 MB in its column of the second. All the others were
+made by the private tool that this repository was extracted from, which took the same steps. A BMC that was restarted
+first threw no code out of memory in any of its runs.
 
 **Version 0.2.2** therefore restarts the BMC before the update, as the BMC's own Unit Reset page does. A BMC that has
 just started keeps all its code in memory through the upload. The tool does this only once it holds the update's lock,

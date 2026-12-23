@@ -971,7 +971,8 @@ async fn a_bmc_another_is_updating_is_neither_restarted_nor_flashed() {
     assert_eq!(lines.last().unwrap(), "Nothing was written, and the BMC wasn't restarted");
 }
 
-/// One that has run for days is too short of memory for an update: it isn't begun but on a BMC known to have restarted.
+/// One whose remote console has been used may be too short of memory for an update: it isn't begun but on a BMC known to
+/// have restarted.
 /// One only slow to answer for a while goes away and comes back too, and still knows the session from before.
 #[tokio::test]
 async fn a_bmc_that_doesnt_restart_before_the_update_or_doesnt_come_back_isnt_flashed() {

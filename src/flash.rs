@@ -5,11 +5,11 @@
 //!
 //! 0. **The BMC restarted first** ([`fresh`]), as its "Unit Reset" page does it, by a session that has the update's
 //!    lock, so never under another's update. Its Linux has 79 MB on the X10DRG-Q, the upload takes 32 of them, and the
-//!    flash erases the system the BMC runs from: one that has run for days throws program code out of its memory for the
-//!    upload, then can't read it back. A real BMC died of that on 23 Dec 2026; in an emulator 3.90 does so again and
-//!    again when its memory is short, and got through each time it had just restarted. The update goes on only once
-//!    the BMC doesn't know the session from before any more: the lock alone would refuse it too, as only a restart frees
-//!    it.
+//!    flash erases the system the BMC runs from. A BMC whose remote console has been used since it started, or had its
+//!    screen captured, is short of memory: it throws program code out for the upload, then can't read it back. A real BMC
+//!    died of that on 23 Dec 2026; in an emulator 3.90 does so when it is as short, and got through each time it had just
+//!    restarted. The update goes on only once the BMC doesn't know the session from before any more: the lock alone would
+//!    refuse it too, as only a restart frees it.
 //! 1. **The lock.** `main_fw_update`, Maintenance > Firmware Update, whose button posts `LOCK_UPLOAD_FW.XML` to
 //!    `/cgi/ipmi.cgi` and goes on only on `<LOCK_FW_UPLOAD RES="1"/>`; any other answer is another update's lock.
 //! 2. **Update mode.** The lock's answer loads `topmenu_fw_update`, the menu without its menus, whose frame opens
@@ -459,7 +459,7 @@ pub fn plan(checked: &Checked, url: &str, timing: &Timing) -> Vec<String> {
         format!(
             "0. the restart first: the lock as in step 1, so never under another's update; then {redirect}{RESET_PAGE}, GET /cgi/op.cgi and POST {RESET_CGI}, \
              its \"Unit Reset\"; gone and back as in step 7; then {}, and on only if the BMC doesn't know that session any more, as one that has \
-             restarted doesn't. The upload needs nearly all the memory the BMC has, and one that has run for days hasn't got it",
+             restarted doesn't. The upload needs nearly all the memory the BMC has, and one whose remote console has been used may not have it",
             waited(timing.settle)
         ),
         format!(
@@ -705,10 +705,11 @@ async fn lock(bmc: &mut Bmc, log: &Log) -> Result<bool> {
 /// The BMC at `login` restarted before the update, by a session that has its update lock, so never under another's
 /// update, as its "Unit Reset" page restarts it; then waited for. Whether it has restarted.
 ///
-/// Its Linux has 79 MB on the X10DRG-Q, and the update's upload takes 32 MB of them. One that has run for days hasn't that
-/// much to spare: it throws program code out of its memory, to be read again from its flash when next needed, and the
-/// update then erases that flash. On 23 Dec 2026 a BMC died so, its init's own code gone. One just restarted throws
-/// nothing out.
+/// Its Linux has 79 MB on the X10DRG-Q, and the update's upload takes 32 MB of them. One whose remote console has been used
+/// since it started may not have that much to spare: its console server takes up to 17.6 MB for a picture, and its web
+/// server keeps the memory a screenshot went through until it restarts. So it throws program code out of its memory, to be
+/// read again from its flash when next needed, and the update then erases that flash. On 23 Dec 2026 a BMC died so, its
+/// init's own code gone. One just restarted throws nothing out.
 ///
 /// That it went away and came back isn't enough: one so short of memory may be too slow to answer for a while, and that
 /// looks the same. So it must also have forgotten the session from before its reset, as only a restart makes it.
