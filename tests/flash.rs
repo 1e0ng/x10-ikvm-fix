@@ -313,7 +313,8 @@ enum Starts {
 enum Resets {
     /// Restarts, forgetting its lock, its mode and what was uploaded.
     Restarts,
-    /// The same, its answer the web server's own error, as the restart stops the program that answers.
+    /// The same, its answer the web server's own error, as the restart stops the program that answers; the op.cgi before
+    /// it answered so too, as 3.90's now and then is.
     CutShort,
     /// Says so and goes on running.
     Not,
@@ -644,6 +645,7 @@ impl StandIn {
                     }
                 }
             }
+            ("GET", "/cgi/op.cgi") if self.resets == Resets::CutShort => answer(500, &[], ""),
             ("GET", "/cgi/op.cgi") => answer(200, &[], ""),
             // It restarts whatever it does then, forgetting its sessions, its lock, its mode and what was uploaded.
             ("POST", "/cgi/BMCReset.cgi") if csrf => {
@@ -1013,7 +1015,8 @@ async fn a_bmc_that_doesnt_restart_before_the_update_or_doesnt_come_back_isnt_fl
     }
 }
 
-/// The restart stops the very program that answers for it: what the BMC does next says whether it restarted.
+/// The restart stops the very program that answers for it: what the BMC does next says whether it restarted. The web
+/// server's error for the op.cgi before it says nothing, and the restart is asked for all the same.
 #[tokio::test]
 async fn a_reset_answered_with_the_web_servers_error_is_a_restart_begun() {
     let bmc = StandIn::resetting(Upload::Takes, After::ComesBack, Starts::Answered, Resets::CutShort).await;
