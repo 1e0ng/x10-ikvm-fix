@@ -184,6 +184,7 @@ pub fn file_form(boundary: &str, field: &str, name: &str, content: &[u8], token:
 
 /// A session at the BMC's web interface: its cookie, and the CSRF token and address of the page last opened, which
 /// its requests carry as a browser's would.
+#[derive(Clone)]
 pub struct Bmc {
     url: String,
     sid: String,

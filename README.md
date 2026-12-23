@@ -16,6 +16,11 @@ A fix for the HTML5 iKVM console of Supermicro X10 boards whose BMC runs ATEN's 
 The tool patches your own copy of Supermicro's firmware. It can show you the patched console in front of your real BMC
 before anything is flashed, and then flash it the way the BMC's own Firmware Update page does. It is written in Rust.
 
+> **Don't flash with version 0.1.0 or 0.2.0.** They can crash the BMC in the middle of its own update. On 23 Dec 2026 a
+> build with the same fault did, and that BMC no longer starts. Version 0.2.1 takes the update's steps at the pace of the
+> BMC's own page, but it hasn't flashed a real BMC yet. The preview needs no flash and carries none of this risk. See
+> [What was tested](#what-was-tested-and-how).
+
 **Supported firmware: exactly one file.** It is Supermicro's `REDFISH_X10_390_20200717_unsigned.zip`, 27,243,801
 bytes, with this SHA-256:
 
@@ -136,9 +141,11 @@ cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
    x10-ikvm-fix flash --image out/REDFISH_X10_390_20200717_ikvm-fix.bin --bmc https://192.0.2.10 --user ADMIN --cert-sha256 <SHA-256>
    ```
 
-6. **Flash** by adding `--write`. The tool takes the same steps as Maintenance > Firmware Update in the BMC's web
-   interface, with Preserve Configuration, Preserve SDR and Preserve SSL all kept. It then waits for the BMC to restart
-   and checks it: the Redfish version, the same login, the patched page and scripts, and the same certificate.
+6. **Flash** by adding `--write`, once you have read [the risks](#risks-and-the-way-back): a flash can leave the BMC
+   dead, and the preview gives you the same console without one. The tool takes the same steps as Maintenance > Firmware
+   Update in the BMC's web interface, with Preserve Configuration, Preserve SDR and Preserve SSL all kept. It then waits
+   for the BMC to restart and checks it: the Redfish version, the same login, the patched page and scripts, and the same
+   certificate.
 
 ## What was tested, and how
 
@@ -178,13 +185,28 @@ the BMC sent a test picture in the BMC's own video coding.
 - **The dialog** opened in version 0.1.0's console when the browser said it was Safari. It didn't in this version's.
 - **On a desktop**, five screenshots of this version's console were the same as version 0.1.0's, pixel for pixel.
 
-**On a BMC, the phone console has not run yet.** On 23 Dec 2026 version 0.2.0 was flashed to the real BMC through its
-web update, to try the phone console in front of it. The BMC did not come back. Its own log, read from the host
-afterwards, shows the vendor's update process erased the web filesystem and then stopped part-way through the write,
-before the new image was in place; the bootloader and the bytes outside the web filesystem were never touched. That is
-a fault in the vendor's flasher, not in these web-file changes. Recovering the BMC is under way. Until the phone
-console has been confirmed on a BMC, treat it as browser-tested only, and flash 0.2.0 only if you can recover the BMC
-with an external programmer.
+**On the real BMC, 23 Dec 2026.** Both of these used the private tool that this repository was extracted from, with an
+earlier build of version 0.2.0's console, on the BMC that version 0.1.0 was tested on:
+
+- **The preview worked.** Through the preview proxy, the console was opened on a phone and looked right. It still showed
+  the dialog. The build without the dialog wasn't looked at on a phone before the flash.
+- **The flash failed, and that BMC no longer starts.** What happened was read afterwards from its memory and its flash
+  chip, from the host:
+  - The cause is how the update works. When its upload page opens, the BMC empties its file cache. The flash then erases
+    the root filesystem block by block, while the web server and init still run from it. Code that isn't in memory by the
+    time its block is erased can't be read any more.
+  - The likely trigger was this tool. The BMC's own page opens the progress page 1 s after the flash's start. The tool
+    waited 60 s for an answer to the start, which never came, and only then opened the progress page, on a new HTTPS
+    connection.
+  - By then the first 172 of the root filesystem's 233 blocks were erased. Reading 23 pages of libcrypto failed, those
+    with the TLS handshake's code, and the tool's connection was cut in its handshake. Then reading 21 pages of libc
+    failed, init died, and the kernel stopped. That the one led to the other is an inference; each is on record.
+  - Nothing of the new image had been written, so the image didn't cause this. The boot loader is whole.
+- **The flash of 14 Dec 2026 ran the same risk.** Its start wasn't answered within 60 s either, and no progress was
+  read. It got through all the same, so the wait alone doesn't decide it.
+
+**Version 0.2.1** opens the progress page after 1 s, answered or not, as the BMC's own page does. That is tested against
+the stand-in for the BMC alone. The update still erases the system it runs from, so a flash can still fail.
 
 The code is formatted with rustfmt, as `rustfmt.toml` sets it: run `cargo fmt --all` before a commit, and
 `cargo fmt --all --check` to check. `.git-blame-ignore-revs` lists the commit that only formatted it, for
@@ -241,6 +263,8 @@ Make the diffs against them with `diff -U1`, then give the new SHA-256s in `src/
 
 Flashing a BMC can leave it unusable. You flash at your own risk.
 
+- The update erases the system the BMC is running from, so it can crash part-way, as it did on 23 Dec 2026. The server
+  itself kept running, but such a BMC needs step 4 below. Have an SPI programmer for its chip at hand before you flash.
 - Supermicro's guide warns that once the BMC enters update mode, the server will reboot even if you cancel the update.
   Flash when the server may restart.
 - In update mode the BMC stops its iKVM and other services. If the upload is refused, nothing is written, but only a
@@ -256,9 +280,11 @@ Flashing a BMC can leave it unusable. You flash at your own risk.
    same way: `x10-ikvm-fix flash --image REDFISH_X10_390_20200717_unsigned.bin --bmc ... --user ... --write`.
 3. If the web interface doesn't come back, use Supermicro's AwUpdate (Windows) or AlUpdate (Linux) from the same zip.
    Run it on the server itself, through the BMC's KCS interface: `AwUpdate.exe -f REDFISH_X10_390_20200717_unsigned.bin
-   -i kcs -r y`.
+   -i kcs -r y`. It needs the BMC's own software to answer. The BMC that failed on 23 Dec 2026 answered neither there nor
+   on the network.
 4. As a last resort, write 3.90's image back with an SPI programmer on the BMC's flash chip. On the X10DRG-Q that chip
-   is a Macronix MX25L25635E.
+   is a Macronix MX25L25635E. If the update stopped while it was erasing, this is the only step left: the BMC has no
+   root filesystem to start from.
 
 ## Licence, and no warranty
 

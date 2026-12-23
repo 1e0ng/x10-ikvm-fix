@@ -17,7 +17,11 @@
 //!    `preserve_sdr` and `preserve_ssl` to `/cgi/oem_firmware_update.cgi`, each 1 where its box is checked, as all three
 //!    are unless unchecked ([`update_body`]). The CGI resets the BMC's settings to their defaults for a 0 in
 //!    `preserve_config`, deletes the SDR for a 0 in `preserve_sdr`, and deletes the SSL certificate for a 0 in
-//!    `preserve_ssl`, or for no `preserve_ssl` at all; then it forks the flash and answers.
+//!    `preserve_ssl`, or for no `preserve_ssl` at all; then it forks the flash. Its answer may not end while the flash
+//!    runs, and the page doesn't wait for it: 1 s after the post it goes on to `main_fw_upgrade`, and so does this.
+//!    The BMC erases the very system it runs from, and what its web server needs must be in its memory before the erase
+//!    reaches it. Up to version 0.2.0 this waited 60 s for that answer: on 23 Dec 2026 a BMC crashed as this then opened
+//!    a connection, the TLS code it needed erased already.
 //! 5. **The flash.** `main_fw_upgrade` asks `/cgi/upgrade_process.cgi` with `fwtype=0` every 3 s, 6 s each at most,
 //!    its answer `<IPMI><percent>N</percent></IPMI>` ([`progress`]), until it reads 100 or more; that asking, an
 //!    administrator's, has the BMC restart onto the new firmware.
@@ -126,6 +130,8 @@ pub const REFUSALS: &[Refusal] = &[
 pub struct Timing {
     /// How long the upload may take, the BMC's checks of the image with it.
     pub upload_within: Duration,
+    /// How long the answer to the flash's start is waited for before the progress page is opened all the same.
+    pub start_within: Duration,
     /// How often the progress is asked, and how long each asking may take.
     pub progress_every: Duration,
     pub progress_within: Duration,
@@ -146,11 +152,13 @@ pub struct Timing {
 }
 
 impl Timing {
-    /// The real BMC's: the progress page's own 3 s and 6 s; 20 minutes for the flash, and 20 failed askings in a row, a
+    /// The real BMC's: the 1 s after which the start's page goes on to the progress page, answered or not; the progress
+    /// page's own 3 s and 6 s; 20 minutes for the flash, and 20 failed askings in a row, a
     /// minute, as the page's own warning counts them; then 5 minutes to go away and 10 to come back, and a minute to
     /// settle, as its page waits a minute before it opens the login page again.
     pub const BMC: Timing = Timing {
         upload_within: Duration::from_secs(300),
+        start_within: Duration::from_secs(1),
         progress_every: Duration::from_secs(3),
         progress_within: Duration::from_secs(6),
         flash_within: Duration::from_secs(20 * 60),
@@ -459,7 +467,8 @@ pub fn plan(checked: &Checked, url: &str, timing: &Timing) -> Vec<String> {
         ),
         format!(
             "5. the flash's start: POST {UPDATE_CGI} preserve_config=1&preserve_sdr=1&preserve_ssl=1&timeStamp=…: Preserve Configuration, Preserve SDR \
-             and Preserve SSL all kept"
+             and Preserve SSL all kept; on after {}, answered or not, as its page goes on",
+            waited(timing.start_within)
         ),
         format!(
             "6. the flash: {redirect}{UPGRADE_PAGE}, then POST {PROGRESS_CGI} fwtype=0&time_stamp=… every {}, each {} at most, until it reads 100, {} at most",
@@ -607,10 +616,47 @@ pub fn recovery(firmware: &Firmware) -> String {
          \x20 2. If its web interface comes back but the BMC misbehaves, flash Supermicro's original 3.90 back the same way: `x10-ikvm-fix flash \
          --image {} --bmc https://BMC --user USER --write`, the .bin in Supermicro's zip ({}), SHA-256 {}.\n\
          \x20 3. If it doesn't come back: on the server itself, through the BMC's KCS interface, Supermicro's AwUpdate from the same zip (AlUpdate on \
-         Linux): `AwUpdate.exe -f {} -i kcs -r y`, -r y keeping the settings.\n\
-         \x20 4. The last resort: an SPI programmer on the BMC's flash chip (a Macronix MX25L25635E on the X10DRG-Q), writing 3.90's own image back.",
+         Linux): `AwUpdate.exe -f {} -i kcs -r y`, -r y keeping the settings. It needs the BMC's own software to answer.\n\
+         \x20 4. The last resort, and the only step left if the update stopped while it was erasing: an SPI programmer on the BMC's flash chip (a \
+         Macronix MX25L25635E on the X10DRG-Q), writing 3.90's own image back.",
         firmware.bin_name, firmware.zip_url, firmware.bin_sha256, firmware.bin_name
     )
+}
+
+/// The flash's start, asked on a task of its own, so that its answer isn't waited for; the task ends with this.
+struct Start(tokio::task::JoinHandle<Result<(StatusCode, String)>>);
+
+impl Drop for Start {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// `answer`, the BMC's to the flash's start, into `log`: whether to follow the flash. Only main_fw_reset, the page for no
+/// image uploaded, says that nothing started. After an HTTP error, or no answer, the flash may be running all the same,
+/// and the start's own page goes on to the progress page whatever it is answered.
+fn started(answer: Result<(StatusCode, String)>, log: &Log) -> bool {
+    let (status, text) = match answer {
+        Ok(answer) => answer,
+        Err(error) => {
+            say(log, format!("note: no answer to the flash's start ({error:#}): its progress says whether it started"));
+            return true;
+        }
+    };
+    step(log, &format!("POST {UPDATE_CGI} preserve_config=1&preserve_sdr=1&preserve_ssl=1"), status);
+    if text.contains("BMCReset.cgi") {
+        say(
+            log,
+            "NOT OK the BMC didn't start the flash: it answered with main_fw_reset, its page that restarts it, as for no image uploaded",
+        );
+        return false;
+    }
+    if status.is_success() {
+        say(log, "ok the flash started, Preserve Configuration, Preserve SDR and Preserve SSL all kept");
+    } else {
+        say(log, "note: the flash's start was answered with an error: its progress says whether it started");
+    }
+    true
 }
 
 /// The flash's steps, signed in as `bmc`, as the update's pages take them, `stage` kept as they go.
@@ -697,24 +743,24 @@ async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Tim
     }
     say(log, format!("ok the BMC reads the image as {}, its own firmware as {}", shown(&new), shown(&old)));
     *stage = Stage::Flashing;
-    match bmc.post(UPDATE_CGI, update_body(now()), question).await {
-        Ok((status, text)) => {
-            step(log, &format!("POST {UPDATE_CGI} preserve_config=1&preserve_sdr=1&preserve_ssl=1"), status);
-            if !status.is_success() || text.contains("BMCReset.cgi") {
+    let (starter, within) = (bmc.clone(), timing.flash_within);
+    let mut start = Start(tokio::spawn(async move { starter.post(UPDATE_CGI, update_body(now()), within).await }));
+    let mut answered = false;
+    match tokio::time::timeout(timing.start_within, &mut start.0).await {
+        Ok(answer) => {
+            answered = true;
+            if !started(answer?, log) {
                 *stage = Stage::Uploaded;
-                let why = if status.is_success() {
-                    "with main_fw_reset, its page that restarts it, as for no image uploaded".to_string()
-                } else {
-                    format!("with HTTP {status}")
-                };
-                say(log, format!("NOT OK the BMC didn't start the flash: it answered {why}"));
                 return Ok(Flashed::Stopped);
             }
-            say(log, "ok the flash started, Preserve Configuration, Preserve SDR and Preserve SSL all kept");
         }
-        Err(error) => {
-            say(log, format!("note: no answer to the flash's start ({error:#}): its progress says whether it started"))
-        }
+        Err(_) => say(
+            log,
+            format!(
+                "note: the flash's start isn't answered within {}: on to its progress, as its page goes on",
+                waited(timing.start_within)
+            ),
+        ),
     }
 
     // 5. The flash, followed as main_fw_upgrade follows it.
@@ -724,13 +770,20 @@ async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Tim
             say(log, format!("note: {UPGRADE_PAGE} didn't open ({error:#}); its progress is asked all the same"))
         }
     }
-    let started = Instant::now();
+    let flashing = Instant::now();
     let mut last = None;
     let mut failures = 0;
     loop {
         tokio::time::sleep(timing.progress_every).await;
-        if started.elapsed() > timing.flash_within {
+        if flashing.elapsed() > timing.flash_within {
             return Ok(Flashed::TimedOut(last));
+        }
+        if !answered && start.0.is_finished() {
+            answered = true;
+            if !started((&mut start.0).await?, log) {
+                *stage = Stage::Uploaded;
+                return Ok(Flashed::Stopped);
+            }
         }
         let asked = bmc.post(PROGRESS_CGI, progress_body(now()), timing.progress_within).await;
         let read = match asked {
@@ -747,7 +800,7 @@ async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Tim
                         format!(
                             "done POST {PROGRESS_CGI} fwtype=0: HTTP {}, the flash at {percent} %, {} s in",
                             status.as_u16(),
-                            started.elapsed().as_secs()
+                            flashing.elapsed().as_secs()
                         ),
                     );
                 }

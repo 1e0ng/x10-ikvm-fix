@@ -294,9 +294,23 @@ enum After {
     Unwritten,
 }
 
-/// A request the stand-in was sent.
+/// How the stand-in answers the flash's start.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Starts {
+    /// At once.
+    Answered,
+    /// Never, the flash running all the same, as a real BMC did on 14 and 23 Dec 2026.
+    Unanswered,
+    /// With an HTTP error, the flash running all the same.
+    Failed,
+    /// After a while, with main_fw_reset, the flash not started.
+    RefusedLate,
+}
+
+/// A request the stand-in was sent, and when.
 #[derive(Debug, Clone)]
 struct Call {
+    at: Instant,
     method: String,
     target: String,
     cookie: String,
@@ -341,6 +355,7 @@ struct StandIn {
     origin: String,
     upload: Upload,
     after: After,
+    starts: Starts,
     calls: Mutex<Vec<Call>>,
     state: Mutex<State>,
 }
@@ -405,6 +420,10 @@ fn form(content_type: &str, body: &[u8]) -> Option<(String, String, String, Vec<
 
 impl StandIn {
     async fn start(upload: Upload, after: After) -> Arc<StandIn> {
+        StandIn::starting(upload, after, Starts::Answered).await
+    }
+
+    async fn starting(upload: Upload, after: After, starts: Starts) -> Arc<StandIn> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let state = State {
             running: Running::of(&built().bin),
@@ -420,6 +439,7 @@ impl StandIn {
             origin: format!("http://{}", listener.local_addr().unwrap()),
             upload,
             after,
+            starts,
             calls: Mutex::default(),
             state: Mutex::new(state),
         });
@@ -434,7 +454,17 @@ impl StandIn {
                 tokio::spawn(async move {
                     let service = service_fn(move |request| {
                         let bmc = bmc.clone();
-                        async move { bmc.answer(request).await }
+                        async move {
+                            let start = request.uri().path() == "/cgi/oem_firmware_update.cgi";
+                            let said = bmc.answer(request).await;
+                            match bmc.starts {
+                                Starts::Unanswered if start => std::future::pending().await,
+                                Starts::Failed if start => return answer(500, &[], ""),
+                                Starts::RefusedLate if start => tokio::time::sleep(Duration::from_millis(400)).await,
+                                _ => {}
+                            }
+                            said
+                        }
                     });
                     let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), service).await;
                 });
@@ -478,6 +508,7 @@ impl StandIn {
         let query = request.uri().query().unwrap_or("").to_string();
         let body = request.into_body().collect().await.map_err(std::io::Error::other)?.to_bytes().to_vec();
         self.calls.lock().unwrap().push(Call {
+            at: Instant::now(),
             method: method.clone(),
             target,
             cookie: cookie.clone(),
@@ -570,6 +601,9 @@ impl StandIn {
                     }
                 }
             }
+            ("POST", "/cgi/oem_firmware_update.cgi") if csrf && self.starts == Starts::RefusedLate => {
+                answer(200, &[("content-type", "text/html")], with_csrf("<form action=\"/cgi/BMCReset.cgi\"></form>"))
+            }
             ("POST", "/cgi/oem_firmware_update.cgi") if csrf && state.uploaded.is_some() => {
                 state.preserved = Some(text.split("&timeStamp=").next().unwrap().to_string());
                 state.flashing = state.uploaded.take();
@@ -609,6 +643,7 @@ impl StandIn {
 /// Timings for a stand-in, in milliseconds.
 const QUICK: Timing = Timing {
     upload_within: Duration::from_secs(60),
+    start_within: Duration::from_secs(5),
     progress_every: Duration::from_millis(20),
     progress_within: Duration::from_secs(5),
     flash_within: Duration::from_secs(30),
@@ -825,6 +860,78 @@ async fn write_takes_the_pages_steps_in_order_keeps_all_three_preserve_options_a
     says_no_secret(&lines);
 }
 
+/// The BMC erases the system it runs from. Its own page opens the progress page 1 s after the flash's start, answered or
+/// not, while everything its web server needs is still there; a first connection a minute into the erase crashed one.
+#[tokio::test]
+async fn the_progress_page_is_opened_soon_after_the_start_though_the_start_isnt_answered() {
+    assert_eq!(Timing::BMC.start_within, Duration::from_secs(1), "main_fw_check_version's own setTimeout");
+    assert_eq!(Timing::BMC.progress_every, Duration::from_secs(3), "main_fw_upgrade's own setInterval");
+
+    let bmc = StandIn::starting(Upload::Takes, After::ComesBack, Starts::Unanswered).await;
+    let dir = tempfile::tempdir().unwrap();
+    let image = build_in(dir.path());
+    let (lines, log) = collected();
+    let timing = Timing { start_within: Duration::from_millis(300), ..QUICK };
+    let flashed = flash::write(&bmc.login(), &image, &built().firmware, &timing, &log).await.unwrap();
+    let lines = lines.lock().unwrap().clone();
+    assert!(flashed, "{lines:#?}");
+
+    let calls = bmc.calls();
+    let at = |target: &str| {
+        calls.iter().find(|call| call.target.contains(target)).unwrap_or_else(|| panic!("{target}: {lines:#?}")).at
+    };
+    let start = at("oem_firmware_update.cgi");
+    // Generous, for a loaded machine: what must not come back is the wait of a minute.
+    for next in ["url_name=main_fw_upgrade", "upgrade_process.cgi"] {
+        let after = at(next).saturating_duration_since(start);
+        assert!(after < Duration::from_secs(20), "{next} asked {after:?} after the start");
+    }
+    assert!(
+        lines.iter().any(|line| line
+            == "note: the flash's start isn't answered within 0.3 s: on to its progress, as its page goes on"),
+        "{lines:#?}"
+    );
+    says_no_secret(&lines);
+}
+
+/// Never "nothing was written" of a flash that may be running: only its progress says whether it does.
+#[tokio::test]
+async fn a_flash_whose_start_is_answered_with_an_error_is_followed_all_the_same() {
+    let bmc = StandIn::starting(Upload::Takes, After::ComesBack, Starts::Failed).await;
+    let dir = tempfile::tempdir().unwrap();
+    let image = build_in(dir.path());
+    let (lines, log) = collected();
+    let flashed = flash::write(&bmc.login(), &image, &built().firmware, &QUICK, &log).await.unwrap();
+    let lines = lines.lock().unwrap().clone();
+    assert!(flashed, "{lines:#?}");
+    for line in [
+        "done POST /cgi/oem_firmware_update.cgi preserve_config=1&preserve_sdr=1&preserve_ssl=1: HTTP 500",
+        "note: the flash's start was answered with an error: its progress says whether it started",
+        "ok the flash is done: its progress read 100 %",
+    ] {
+        assert!(lines.iter().any(|said| said == line), "{line:?} in {lines:#?}");
+    }
+    assert!(!lines.iter().any(|line| line.starts_with("Nothing was written")), "{lines:#?}");
+}
+
+#[tokio::test]
+async fn a_start_refused_after_the_progress_page_is_opened_is_said_with_nothing_flashed() {
+    let bmc = StandIn::starting(Upload::Takes, After::ComesBack, Starts::RefusedLate).await;
+    let dir = tempfile::tempdir().unwrap();
+    let image = build_in(dir.path());
+    let (lines, log) = collected();
+    let timing = Timing { start_within: Duration::from_millis(50), ..QUICK };
+    assert!(!flash::write(&bmc.login(), &image, &built().firmware, &timing, &log).await.unwrap());
+    let lines = lines.lock().unwrap().clone();
+    assert!(bmc.state.lock().unwrap().flashing.is_none());
+    assert!(
+        lines.iter().any(|line| line
+            == "NOT OK the BMC didn't start the flash: it answered with main_fw_reset, its page that restarts it, as for no image uploaded"),
+        "{lines:#?}"
+    );
+    assert!(lines.last().unwrap().starts_with("Nothing was written."), "{lines:#?}");
+}
+
 #[tokio::test]
 async fn a_refused_image_stops_with_nothing_flashed() {
     let bmc = StandIn::start(Upload::Refuses(CHK4), After::ComesBack).await;
@@ -880,7 +987,8 @@ async fn a_bmc_that_doesnt_come_back_yields_the_recovery_steps() {
         "1. Wait 5 minutes more, then take the server's power away and back",
         "flash Supermicro's original 3.90 back the same way: `x10-ikvm-fix flash --image TEST.bin --bmc https://BMC --user USER --write`",
         "through the BMC's KCS interface, Supermicro's AwUpdate from the same zip (AlUpdate on Linux): `AwUpdate.exe -f TEST.bin -i kcs -r y`",
-        "4. The last resort: an SPI programmer on the BMC's flash chip (a Macronix MX25L25635E on the X10DRG-Q)",
+        "It needs the BMC's own software to answer.",
+        "4. The last resort, and the only step left if the update stopped while it was erasing: an SPI programmer on the BMC's flash chip (a Macronix MX25L25635E on the X10DRG-Q)",
     ] {
         assert!(recovery.contains(step), "{step:?} in {recovery}");
     }
@@ -925,6 +1033,7 @@ fn the_plan_names_each_request_and_the_check_after() {
     let image = checked(&path, &built().firmware).unwrap();
     let steps = plan(&image, "https://192.0.2.10", &Timing::BMC);
     assert_eq!(steps.len(), 8);
+    assert!(steps[4].ends_with("; on after 1 s, answered or not, as its page goes on"), "{}", steps[4]);
     assert!(steps[6].contains("GET https://192.0.2.10/ on a new connection every 10 s"), "{}", steps[6]);
     assert_eq!(
         steps[7],
