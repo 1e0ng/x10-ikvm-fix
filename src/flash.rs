@@ -630,10 +630,10 @@ pub fn recovery(firmware: &Firmware) -> String {
          \x20 1. Wait 5 minutes more, then take the server's power away and back, as Supermicro's note says for a BMC that doesn't come back.\n\
          \x20 2. If its web interface comes back but the BMC misbehaves, flash Supermicro's original 3.90 back the same way: `x10-ikvm-fix flash \
          --image {} --bmc https://BMC --user USER --write`, the .bin in Supermicro's zip ({}), SHA-256 {}.\n\
-         \x20 3. If it doesn't come back: on the server itself, through the BMC's KCS interface, Supermicro's AwUpdate from the same zip (AlUpdate on \
-         Linux): `AwUpdate.exe -f {} -i kcs -r y`, -r y keeping the settings. It needs the BMC's own software to answer.\n\
-         \x20 4. The last resort, and the only step left if the update stopped while it was erasing: an SPI programmer on the BMC's flash chip (a \
-         Macronix MX25L25635E on the X10DRG-Q), writing 3.90's own image back.",
+         \x20 3. If it doesn't come back, the update was cut short, and once its power has been away the BMC's boot loader waits for a firmware: on \
+         the server itself, through the BMC's KCS interface, Supermicro's AwUpdate from the same zip (AlUpdate on Linux) gives it one: \
+         `AwUpdate.exe -f {} -i kcs -r y`, -r y keeping the settings.\n\
+         \x20 4. The last resort: an SPI programmer on the BMC's flash chip (a Macronix MX25L25635E on the X10DRG-Q), writing 3.90's own image back.",
         firmware.bin_name, firmware.zip_url, firmware.bin_sha256, firmware.bin_name
     )
 }

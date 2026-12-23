@@ -1161,9 +1161,9 @@ async fn a_bmc_that_doesnt_come_back_yields_the_recovery_steps() {
         "Recovery, as the README's \"The way back\" gives it:",
         "1. Wait 5 minutes more, then take the server's power away and back",
         "flash Supermicro's original 3.90 back the same way: `x10-ikvm-fix flash --image TEST.bin --bmc https://BMC --user USER --write`",
-        "through the BMC's KCS interface, Supermicro's AwUpdate from the same zip (AlUpdate on Linux): `AwUpdate.exe -f TEST.bin -i kcs -r y`",
-        "It needs the BMC's own software to answer.",
-        "4. The last resort, and the only step left if the update stopped while it was erasing: an SPI programmer on the BMC's flash chip (a Macronix MX25L25635E on the X10DRG-Q)",
+        "3. If it doesn't come back, the update was cut short, and once its power has been away the BMC's boot loader waits for a firmware",
+        "Supermicro's AwUpdate from the same zip (AlUpdate on Linux) gives it one: `AwUpdate.exe -f TEST.bin -i kcs -r y`",
+        "4. The last resort: an SPI programmer on the BMC's flash chip (a Macronix MX25L25635E on the X10DRG-Q)",
     ] {
         assert!(recovery.contains(step), "{step:?} in {recovery}");
     }

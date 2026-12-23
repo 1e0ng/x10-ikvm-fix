@@ -304,7 +304,7 @@ Flashing a BMC can leave it unusable. You flash at your own risk.
 
 - The update erases the system the BMC is running from, so it can crash part-way, as it did on 23 Dec 2026. Version
   0.2.2 removes the cause of that crash, but a power cut in the middle would leave the BMC the same way. The server
-  itself kept running, but such a BMC needs step 4 below. Have an SPI programmer for its chip at hand before you flash.
+  itself kept running. The way back for such a BMC is step 3 below.
 - Supermicro's guide warns that once the BMC enters update mode, the server will reboot even if you cancel the update.
   Flash when the server may restart.
 - In update mode the BMC stops its iKVM and other services. If the upload is refused, nothing is written, but only a
@@ -318,13 +318,17 @@ Flashing a BMC can leave it unusable. You flash at your own risk.
    advises.
 2. If the web interface comes back but misbehaves, flash Supermicro's own `REDFISH_X10_390_20200717_unsigned.bin` the
    same way: `x10-ikvm-fix flash --image REDFISH_X10_390_20200717_unsigned.bin --bmc ... --user ... --write`.
-3. If the web interface doesn't come back, use Supermicro's AwUpdate (Windows) or AlUpdate (Linux) from the same zip.
-   Run it on the server itself, through the BMC's KCS interface: `AwUpdate.exe -f REDFISH_X10_390_20200717_unsigned.bin
-   -i kcs -r y`. It needs the BMC's own software to answer. The BMC that failed on 23 Dec 2026 answered neither there nor
-   on the network.
+3. If the web interface doesn't come back, the update was cut short. Step 1 is needed first: pull the power cords, as a
+   restart of the server doesn't restart the BMC. At its start the BMC's boot loader then finds no whole firmware, and
+   waits for one at the BMC's KCS interface, which the server itself reaches. Supermicro's AwUpdate (Windows) or AlUpdate
+   (Linux) from the same zip, run on the server, gives it one: `AwUpdate.exe -f REDFISH_X10_390_20200717_unsigned.bin -i
+   kcs -r y`. The boot loader writes it and restarts the BMC.
+
+   I read this off the code of the boot loader and of AlUpdate, and tried it in an emulator, with a program of my own
+   sending what AlUpdate sends: started from the chip of the BMC that failed on 23 Dec 2026, the boot loader wrote the
+   whole firmware and the BMC started. No real board has done it yet.
 4. As a last resort, write 3.90's image back with an SPI programmer on the BMC's flash chip. On the X10DRG-Q that chip
-   is a Macronix MX25L25635E. If the update stopped while it was erasing, this is the only step left: the BMC has no
-   root filesystem to start from.
+   is a Macronix MX25L25635E.
 
 ## Licence, and no warranty
 
