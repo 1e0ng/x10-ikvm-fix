@@ -1,10 +1,10 @@
 //! `check` and `build`, which read files and write files alone: neither sends anything to a BMC.
 //!
 //! - **`check`**: Supermicro's zip, or the image in it, read and checked whole, its partitions, the index's images with
-//!   their CRC-32s and the web filesystem's files listed, a repack with no change proven the same bytes, and each diff
-//!   proven to apply; with `--served`, the files the BMC serves, saved under a directory by the paths it serves them
-//!   at, compared with the image's; with `--extract`, the image's own copies of the files the patch changes written out,
-//!   to read them, or to make the patch again for another firmware.
+//!   their CRC-32s and the web filesystem's files listed, a repack with no change proven the same bytes, and the patch
+//!   proven to apply, each diff and the change of a library; with `--served`, the files the BMC serves, saved under a
+//!   directory by the paths it serves them at, compared with the image's; with `--extract`, the image's own copies of the
+//!   files the patch changes written out, to read them, or to make the patch again for another firmware.
 //! - **`build`**: the patched image and its report written to a directory, refused for any firmware but 3.90.
 
 use std::path::{Path, PathBuf};
@@ -109,9 +109,10 @@ pub fn check(
         }
     }
     match patch::patched_files(&image, firmware) {
-        Ok(_) => said.push_str(&format!(
-            "ok each of the patch's {} diffs applies, and gives the file the patch gives, by its SHA-256\n",
-            firmware.patches.len()
+        Ok(files) => said.push_str(&format!(
+            "ok each of the patch's {} diffs applies, as does its change of {}, and gives the file the patch gives, by its SHA-256\n",
+            files.web.len(),
+            files.root.keys().cloned().collect::<Vec<_>>().join(", ")
         )),
         Err(error) => {
             ok = false;
@@ -147,14 +148,15 @@ pub fn check(
         }
     }
     if let Some(dir) = extract {
-        for patch in firmware.patches {
-            let path = dir.join(patch.path.trim_start_matches('/'));
+        let web = firmware.patches.iter().map(|patch| (&image.web, patch.path));
+        let root = firmware.changes.iter().map(|change| (&image.root, change.path));
+        for (fs, own) in web.chain(root) {
+            let path = dir.join(own.trim_start_matches('/'));
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&path, image.web.read(patch.path)?)
-                .with_context(|| format!("writing {}", path.display()))?;
-            said.push_str(&format!("wrote the image's {} to {}\n", patch.path, path.display()));
+            std::fs::write(&path, fs.read(own)?).with_context(|| format!("writing {}", path.display()))?;
+            said.push_str(&format!("wrote the image's {own} to {}\n", path.display()));
         }
     }
     Ok((ok, said))

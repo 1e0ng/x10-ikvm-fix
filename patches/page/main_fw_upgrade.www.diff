@@ -1,0 +1,10 @@
+--- a/page/main_fw_upgrade.www
++++ b/page/main_fw_upgrade.www
+@@ -76,2 +76,7 @@
+             }
++            else if (percent_complete > 100) {
++                // x10-ikvm-fix: 255 is an update that erased nothing, not 100 %.
++                stopPoll ();
++                progress.innerHTML = "Nothing was written: the BMC couldn't first hold the system it runs in memory. It restarts by itself now; sign in again in 2 minutes, and update again.";
++            }
+             else {

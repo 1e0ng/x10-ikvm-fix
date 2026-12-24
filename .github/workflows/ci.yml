@@ -1,7 +1,8 @@
 # Every push and pull request: the formatting, clippy with warnings denied, and the tests, with Cargo.lock as committed.
-# On GitHub's Linux runner: nothing in the code is macOS's alone. tests/phone.rs runs the patched page in a real browser,
-# the Google Chrome that ubuntu-latest comes with; without one it fails. The tests that need Supermicro's zip or a real
-# BMC are #[ignore]d, so they don't run here. tests/ci.rs pins the runner and these steps.
+# On GitHub's Linux runner: nothing in the code is macOS's alone. The Rust and the target installed first are the ones
+# hold/'s machine code for the BMC is built with: its test builds it again. tests/phone.rs runs the patched page in a
+# real browser, the Google Chrome that ubuntu-latest comes with; without one it fails. The tests that need Supermicro's
+# zip or a real BMC are #[ignore]d, so they don't run here. tests/ci.rs pins the runner and these steps.
 name: CI
 
 on:
@@ -19,6 +20,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - run: rustup toolchain install 1.99.1 --profile minimal --target armv5te-unknown-linux-musleabi
       - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked

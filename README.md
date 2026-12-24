@@ -12,16 +12,20 @@ A fix for the HTML5 iKVM console of Supermicro X10 boards whose BMC runs ATEN's 
   each have a button beside the picture. On a desktop, the console looks as it did.
 - **No dialog in the way.** The console no longer opens a dialog each time it loads to say that your browser can't
   record video.
+- **An update no longer crashes the BMC.** 3.90's own update erases the system that the BMC is running from, and can
+  kill it half-way. Once a BMC runs this firmware, its update first locks that whole system in memory, or refuses and
+  erases nothing. That goes for every update, one from the BMC's own web page too.
 
 The tool patches your own copy of Supermicro's firmware. It can show you the patched console in front of your real BMC
 before anything is flashed, and then flash it the way the BMC's own Firmware Update page does. It is written in Rust.
 
 > **Don't flash with a version before 0.2.2.** Versions 0.1.0 and 0.2.0 can crash the BMC in the middle of its own
 > update. On 23 Dec 2026 a build with the same fault did, and that BMC was dead until its boot loader was given a whole
-> firmware the next day ([the way back](#risks-and-the-way-back)). Version 0.2.1 only made this less likely. The cause
-> is a BMC that is short of memory, as it can be once its remote console has been used. So version 0.2.2 restarts the
-> BMC before the update. That works in an emulator, but it hasn't flashed a real BMC yet. The preview needs no flash and
-> carries none of this risk. See [What was tested](#what-was-tested-and-how).
+> firmware the next day ([the way back](#risks-and-the-way-back)). Version 0.2.1 only made this less likely. The fault
+> is in 3.90's own update, and it shows when the BMC is short of memory, as it can be once its remote console has been
+> used ([why](#why-an-update-could-kill-the-bmc)). So this tool restarts the BMC before the update, since version 0.2.2,
+> and puts a mended update into the firmware, since version 0.3.0. The preview needs no flash and carries none of this
+> risk. See [What was tested](#what-was-tested-and-how).
 
 **Supported firmware: exactly one file.** It is Supermicro's `REDFISH_X10_390_20200717_unsigned.zip`, 27,243,801
 bytes, with this SHA-256:
@@ -51,9 +55,41 @@ phone's window is about 400 pixels wide, so it held only a part of the server's 
 **The dialog.** The console can record video only in Chrome. In any other browser, it opened a dialog saying so each
 time it loaded.
 
+**The update.** It could kill the BMC half-way. This one needs a section of its own.
+
+## Why an update could kill the BMC
+
+The BMC is a small Linux computer with 79 MB of memory, on the X10DRG-Q. It runs from two compressed filesystems in its
+flash chip. Like any Linux, it keeps only the parts of a program that it needs right now, and reads the rest from the
+flash again when it wants them. When memory runs short, it throws program code out, because it can always be read again.
+
+Then 3.90's update erases both filesystems, block by block, while the BMC is still running from them. From that moment
+on, code that isn't in memory is gone for good. The next program that needs such a piece crashes. When that program is
+init, the first one, the kernel stops too: "Attempted to kill init!". The BMC is dead, its flash half erased.
+
+What makes memory short is ordinary use. Taking a picture of the server's screen costs the BMC up to 17.6 MB for a
+moment, and leaves its web server up to 6.3 MB larger. Then the update's own upload takes 32 MB.
+
+So the mended update holds the whole running system in memory first. The BMC's updates all go through one function,
+`process_image` in `/lib/libipmi.so`: those of the web page, of IPMI, of Redfish and of the BMC's own command line.
+Before its first erase, it now does this:
+
+1. It keeps Linux from ending the updater if memory runs out.
+2. It empties the file cache and counts the free memory. Both filesystems take 22.7 MB, and 4 MB must be left.
+3. It reads both filesystems into memory, locks them there, and checks that every page is there.
+4. Only then does it erase. Nothing the BMC may want is read from the flash any more, whatever was thrown out before.
+
+If any of this fails, nothing is erased. The update's progress reads 255, and the BMC restarts by itself onto what it
+ran before. That also frees its memory, so the next try has more of it. The one thing this can't help is a power cut in
+the middle: the flash is then half erased, as before.
+
+A BMC has the mended update only once it runs this firmware. The flash that puts it there is still 3.90's own. For that
+one, `x10-ikvm-fix flash` restarts the BMC first, because a BMC that has just started has all its code in memory and
+keeps it there.
+
 ## What it changes
 
-Four files of the BMC's web filesystem, each as a unified diff in [patches/](patches):
+Five files of the BMC's web filesystem, each as a unified diff in [patches/](patches):
 
 | File | Change |
 |---|---|
@@ -61,6 +97,7 @@ Four files of the BMC's web filesystem, each as a unified diff in [patches/](pat
 | [`novnc/include/input.js`](patches/novnc/include/input.js.diff) | Keys the table knows are sent by position on keydown and keyup, and their keypress is swallowed. Held keys are let go when the window loses focus, and modifiers are no longer re-sent from mouse events. On a Mac, Caps Lock and keys pressed with Command are pressed and released at once, because macOS reports them differently. Keys with no position (a phone's keyboard, the page's virtual keyboard) still go by character. On a phone, a finger's place on the server's screen is worked out from the picture as it is shown, and a finger that slides off the picture stays at its edge. |
 | [`novnc/include/display.js`](patches/novnc/include/display.js.diff) | The picture keeps the scale you chose when the server changes resolution. On a phone, the server's whole screen is fitted to the window instead, and fitted again when the server changes resolution, when you turn the phone, and when the browser's bars come or go. |
 | [`page/man_ikvm_html5_bootstrap.www`](patches/page/man_ikvm_html5_bootstrap.www.diff) | The iKVM page loses the console's `container` and `jumbotron`, so the picture starts at the window's left edge. On a phone, the picture has the whole window, with a button for the menu and one for the virtual keyboard beside it. The dialog about recording goes into a `<template>`, whose contents a browser keeps out of the page, so the console finds no dialog to open. |
+| [`page/main_fw_upgrade.www`](patches/page/main_fw_upgrade.www.diff) | The update's progress page says so when an update was refused and nothing was written. 3.90's page takes any number from 100 up, and so 255 too, for an update that is done. |
 
 "On a phone" here means wherever the browser says that a finger is the main pointer (`pointer: coarse`), so a tablet
 counts too. Preference hides its scale setting there, because the picture always fits the window. None of this applies
@@ -69,10 +106,19 @@ on a desktop.
 To go back to typing by character in a browser, run `localStorage.setItem('kbd_positional', 'off')` in its console
 and reload the page.
 
+And one file of its root filesystem, `/lib/libipmi.so`, in three places:
+
+- The call that begins the first erase goes to new code instead.
+- That code, 1,232 bytes, is in what was empty space after the library's own code.
+- The file's header says how long its code is now.
+
+The new code is written in Rust, with its tests, in [hold/](hold). What it builds is kept as `hold/code.arm`, and a test
+builds it again and compares the two, byte for byte.
+
 **None of Supermicro's or ATEN's files are in this repository.** The diffs hold our own lines, plus a line of the
 vendor's text around each change to say where it goes. Even the dialog is left out: the diff adds the `<template>`'s two
-lines around it. The tool takes the four files from the image you downloaded. It applies each diff only to a file whose
-SHA-256 is 3.90's, and accepts the result only if its SHA-256 is the one the diff was made to give. The test
+lines around it. The tool takes the six files from the image you downloaded. It changes a file only if its SHA-256 is
+3.90's, and accepts the result only if its SHA-256 is the one the change was made to give. The test
 `tests/real_image.rs` checks every file in this repository against the vendor's whole web filesystem. No run of text
 with words in it is longer than the longest single line a diff carries, which is 80 bytes.
 
@@ -93,23 +139,25 @@ cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
 ```
 
 1. **Check** the zip. This reads it whole, checks every CRC-32, proves that repacking it with no change gives the same
-   bytes, and checks that the four diffs apply. It sends nothing anywhere.
+   bytes, and checks that the patch applies. It sends nothing anywhere.
 
    ```
    x10-ikvm-fix check REDFISH_X10_390_20200717_unsigned.zip
    ```
 
 2. **Build** the patched image. The command writes `REDFISH_X10_390_20200717_ikvm-fix.bin` and a report that lists
-   every byte range that differs from Supermicro's image, all of them inside the web filesystem's partition and its
-   index entry. The image's SHA-256 should be
-   `1329747cfa984f6501ef65dd3fdbdeac60ef7ab7148abcea78007fec5cad3379`.
+   every byte range that differs from Supermicro's image, all of them inside the two filesystems' partitions and their
+   index entries. The image's SHA-256 should be
+   `9471960d48830cbe8b791d102c18ce4aa4d025101330cc2152b8ccd00cc7c6ac`.
 
    ```
    x10-ikvm-fix build REDFISH_X10_390_20200717_unsigned.zip --out out
    ```
 
-   If your BMC runs version 0.1.0's image (SHA-256
-   `ef929299df14369ddfa72100ca52c2f9a6d1b05b39d6c785e4e66894b6a2b5ae`), build and flash this one the same way.
+   If your BMC runs an earlier version's image (SHA-256
+   `ef929299df14369ddfa72100ca52c2f9a6d1b05b39d6c785e4e66894b6a2b5ae` is version 0.1.0's, and
+   `1329747cfa984f6501ef65dd3fdbdeac60ef7ab7148abcea78007fec5cad3379` that of 0.2.0 to 0.2.2), build and flash this
+   one the same way.
 
 3. **Trust the BMC's certificate.** The tool sends your password only to a BMC it trusts. That means either a
    certificate your system trusts for the name you use, or one you pin by its SHA-256. BMCs ship with a self-signed
@@ -154,6 +202,10 @@ cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
    Leave the BMC alone while this runs. Close its web interface in every browser, and stop any monitoring that asks it
    for something. Its System page can capture the server's screen by itself as it opens, and that takes the memory the
    update needs.
+
+   A BMC that already runs this version's firmware may refuse the update, because it can't hold its system in memory.
+   The tool then says that the progress reads 255. Nothing is erased, and the BMC restarts by itself. Once it is back,
+   flash again.
 
 ## What was tested, and how
 
@@ -247,13 +299,42 @@ first threw no code out of memory in any of its runs.
 
 **Version 0.2.2** therefore restarts the BMC before the update, as the BMC's own Unit Reset page does. A BMC that has
 just started keeps all its code in memory through the upload. The tool does this only once it holds the update's lock,
-so it never restarts a BMC that someone else is updating. It hasn't flashed a real BMC yet.
+so it never restarts a BMC that someone else is updating.
+
+**Version 0.3.0** mends the update itself ([why](#why-an-update-could-kill-the-bmc)). It was tested with the private
+tool, whose changed library is this version's, byte for byte, as is the whole root filesystem.
+
+In the emulator, on the evening of 23 Dec 2026, a BMC that ran the mended firmware was flashed the way that had killed
+the real one: no restart first, and the wait of 60 s.
+
+| Memory | Result, once each |
+|---|---|
+| nothing short | whole |
+| short by 10, 11 and 12 MB all through the update, where 3.90's own had crashed each time | whole, all three |
+| 12 captures, 16 and 22 MB kept free until the upload page opened | whole, both |
+
+In none of the six did a read of the flash fail. Told of too little free memory, the update refused in all three runs:
+the progress read 255, nothing was erased, and the BMC restarted by itself. A BMC with version 0.1.0's console, on
+3.90's own update, took the mended firmware the way this tool gives it, restarted first; and then took it once more.
+
+**On the real board, 24 Dec 2026.** That morning the BMC whose update had crashed got this version's root filesystem,
+byte for byte, through its boot loader. In the afternoon its own mended update ran for the first time, driven by the
+private tool with the steps that this tool takes. The BMC was restarted first, the upload took 60 s, and the new
+firmware was written whole in 385 s. The BMC answered again 68 s after it went away, with its settings, its login and
+its certificate kept. The console showed the server's screen, and the server kept running throughout. That is one update
+on one board, and what it wrote was a later private build: this version's own image hasn't been flashed onto a real
+board yet.
 
 The code is formatted with rustfmt, as `rustfmt.toml` sets it: run `cargo fmt --all` before a commit, and
 `cargo fmt --all --check` to check. `.git-blame-ignore-revs` lists the commit that only formatted it, for
 `git blame --ignore-revs-file .git-blame-ignore-revs`.
 
-Run the tests with `cargo test`. They use synthetic images laid out as 3.90's.
+Run the tests with `cargo test --workspace`. They use synthetic images laid out as 3.90's. One of them builds the
+BMC's new code again, which needs the Rust it was built with, and its target, once:
+
+```
+rustup toolchain install 1.99.1 --profile minimal --target armv5te-unknown-linux-musleabi
+```
 
 `tests/phone.rs` runs the patched page in a real browser, as a phone, as a tablet and as a desktop. For that you need
 Google Chrome or Chromium. The tests use the program that `CHROME_BIN` names, or else the first they find of
@@ -276,39 +357,41 @@ an earlier version of this tool. It takes `BMC_URL`, `BMC_USER`, `BMC_PASSWORD`,
 `BMC_CERT_SHA256`.
 
 CI, in [`.github/workflows/ci.yml`](.github/workflows/ci.yml), checks every push and pull request on GitHub's Linux
-runner, which comes with Google Chrome: `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`
-and `cargo test --locked`. The tests that need Supermicro's zip or a real BMC are ignored there, as they are in a plain
-`cargo test`.
+runner, which comes with Google Chrome: `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`. The tests that
+need Supermicro's zip or a real BMC are ignored there, as they are in a plain `cargo test`.
 
 ## How it works
 
 The 32 MiB SPI image has an index at `0x1fc0000`: one `[img]: start length crc32 name` line for each image, each with
 zlib's CRC-32. The partitions come from the kernel's own MTD table, which the tool reads from the gzip'd uImage. The
-web filesystem is a cramfs at `0x1700000`, mounted at `/web`. ATEN's footer follows it and holds the firmware's
-version and four hex digits of each filesystem's CRC-32 and length.
+root filesystem is a cramfs at `0x400000`, and the web filesystem one at `0x1700000`, mounted at `/web`. ATEN's footer
+follows that one and holds the firmware's version and four hex digits of each filesystem's CRC-32 and length.
 
-The tool rebuilds the cramfs in the same order. Every unchanged file's compressed blocks are copied byte for byte, so
-repacking with no change gives the same 33,554,432 bytes. Only the four patched files are compressed anew. The tool
-then rewrites the cramfs's size and CRC-32, moves the footer after it, and updates the index's entry. Finally it reads
-the new image back, checks it whole, and compares it with the original byte range by byte range.
+The tool rebuilds each cramfs in the same order. Every unchanged file's compressed blocks are copied byte for byte, so
+repacking with no change gives the same 33,554,432 bytes. Only the six patched files are compressed anew. The tool then
+rewrites each cramfs's size and CRC-32, moves the footer after the web filesystem, and updates the index's entries.
+Finally it reads the new image back, checks it whole, and compares it with the original byte range by byte range.
 
 The key table is checked against the keymap in the image's own `ast2100.js`: each of its 106 keys must come out as its
 own USB HID usage. The preview patches the iKVM page as the BMC serves it, with the session's values filled in. It does
 so only where the page is 3.90's template with its tags filled in, or that template as an earlier version of this tool
 patched it. In that case it undoes the earlier version's diff first.
 
-To port the patch to another firmware, `x10-ikvm-fix check FILE --extract DIR` writes that image's four originals.
-Make the diffs against them with `diff -U1`, then give the new SHA-256s in `src/patch.rs`.
+To port the patch to another firmware, `x10-ikvm-fix check FILE --extract DIR` writes that image's six originals. Make
+the diffs against them with `diff -U1`, then give the new SHA-256s in `src/patch.rs`. The library takes more: the
+addresses in `src/library.rs` and `hold/link.ld`, and the few instructions in `hold/examples/bmc-hold.rs` that work with
+3.90's own `process_image`, were read off its machine code.
 
 ## Risks, and the way back
 
 Flashing a BMC can leave it unusable. You flash at your own risk.
 
-- The update erases the system the BMC is running from, so it can crash part-way, as it did on 23 Dec 2026. Version
-  0.2.2 removes the cause of that crash, but a power cut in the middle would leave the BMC the same way. The server
-  itself kept running. The way back for such a BMC is step 3 below.
+- The update erases the system the BMC is running from. On 23 Dec 2026 that crashed the BMC part-way; the server itself
+  kept running. The restart before the update, and then the mended update, remove the cause of that crash. A power cut
+  in the middle would still leave the BMC the same way. The way back for such a BMC is step 3 below.
 - Supermicro's guide warns that once the BMC enters update mode, the server will reboot even if you cancel the update.
-  The X10DRG-Q here kept running through both of its flashes, but another board may not. Flash when the server may
+  The X10DRG-Q here kept running through all three of its flashes, but another board may not. Flash when the server may
   restart.
 - In update mode the BMC stops its iKVM and other services. If the upload is refused, nothing is written, but only a
   BMC restart (Maintenance > Unit Reset) brings those services back.

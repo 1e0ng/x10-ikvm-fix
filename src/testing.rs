@@ -12,7 +12,8 @@ use flate2::Compression;
 
 use crate::diff::{Diff, Line};
 use crate::image::{self, Entry, Footer, INDEX_AT, Index, SIZE};
-use crate::patch::{Earlier, Firmware, Patch, X10_390};
+use crate::library;
+use crate::patch::{Change, Earlier, Firmware, Patch, X10_390};
 
 /// 3.90's partitions, as its kernel's table gives them: name, offset, size.
 pub const PARTITIONS: [(&str, u32, u32); 7] = [
@@ -373,11 +374,39 @@ fn tuned(build: impl Fn(u32) -> Vec<u8>, crc: impl Fn(&[u8]) -> u32) -> Vec<u8> 
     (0..64).map(build).find(|fs| crc(fs) >= 0x1000_0000).expect("an edition in 64 gives a CRC-32 of 8 hex digits")
 }
 
+/// The library every update goes through, where 3.90's root filesystem has it.
+pub const LIBRARY: &str = "/lib/libipmi.so";
+
+/// A library laid out as 3.90's libipmi.so in what [`library::held`] reads and changes: an ELF file's header, the
+/// program headers of its code and its data, and `erase_Symbol` called before the first erase; zeros else.
+pub fn library() -> Vec<u8> {
+    const DATA: u32 = 0x1000;
+    let (code, data) = (library::CODE_AT as u32, library::DATA_AT as u32);
+    let mut file = vec![0; library::DATA_AT + DATA as usize];
+    file[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
+    // The header: where the program headers begin, right after it; their size, 32; and how many they are, 2. Then each:
+    // to be loaded, its place in the file, its address twice, its length in the file and in memory, and its flags.
+    let words: [(usize, &[u32]); 4] = [
+        (28, &[52]),
+        (40, &[52 | 32 << 16, 2]),
+        (52, &[1, 0, 0, 0, code, code, 5]),
+        (84, &[1, data, data + 0x8000, data + 0x8000, DATA, DATA, 6]),
+    ];
+    for (at, words) in words {
+        for (word, at) in words.iter().zip((at..).step_by(4)) {
+            file[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    let call = library::call(library::FIRST_ERASE_AT, library::ERASE);
+    file[library::FIRST_ERASE_AT..library::FIRST_ERASE_AT + 4].copy_from_slice(&call);
+    file
+}
+
 /// A 32 MiB image laid out as 3.90's, its web filesystem holding `web`: U-Boot at 0, erased after; the nvram's zeros;
-/// a root cramfs at 0x400000 and the kernel's uImage at 0x1400000, each erased after; the web cramfs at 0x1700000, ATEN's
-/// footer right after it, erased after that; zeros from 0x1f40000, and the index at 0x1fc0000. Each cramfs holds a
-/// MiB of noise too, so its length has the six hex digits the footer's reading wants, and the edition that gives it a
-/// CRC-32 of eight.
+/// a root cramfs at 0x400000, [`library`] in it, and the kernel's uImage at 0x1400000, each erased after; the web cramfs
+/// at 0x1700000, ATEN's footer right after it, erased after that; zeros from 0x1f40000, and the index at 0x1fc0000. Each
+/// cramfs holds a MiB of noise too, so its length has the six hex digits the footer's reading wants, and the edition
+/// that gives it a CRC-32 of eight.
 pub fn image(web: &[(&str, &[u8])]) -> Vec<u8> {
     let mut image = vec![0xFF; SIZE];
     let uboot = noise(0x1_0000, 1);
@@ -385,11 +414,10 @@ pub fn image(web: &[(&str, &[u8])]) -> Vec<u8> {
     image[0x10_0000..0x40_0000].fill(0);
     image[0x1F4_0000..].fill(0);
 
-    let root_noise = noise(0x10_0000, 2);
-    let root = tuned(
-        |edition| cramfs(&[("/etc/version", b"3.90\n"), ("/usr/local/noise", &root_noise)], edition),
-        crate::crc32,
-    );
+    let (root_noise, library) = (noise(0x10_0000, 2), library());
+    let files: [(&str, &[u8]); 3] =
+        [("/etc/version", b"3.90\n"), (LIBRARY, &library), ("/usr/local/noise", &root_noise)];
+    let root = tuned(|edition| cramfs(&files, edition), crate::crc32);
     let kernel = uimage(&kernel(&PARTITIONS));
     let web_noise = noise(0x10_0000, 3);
     let mut files: Vec<(&str, &[u8])> = web.to_vec();
@@ -647,6 +675,13 @@ pub fn firmware(bin: &[u8], zip: &[u8]) -> Firmware {
             )
         },
     ];
+    let changes = vec![Change {
+        path: LIBRARY,
+        original: leak(crate::sha256(&library())),
+        changed: leak(crate::sha256(&library::held(&library()).expect("laid out as 3.90's"))),
+        change: library::held,
+        what: "the system held before an erase",
+    }];
     Firmware {
         name: "a test firmware laid out as 3.90",
         zip_url: "https://example.com/test.zip",
@@ -658,5 +693,6 @@ pub fn firmware(bin: &[u8], zip: &[u8]) -> Firmware {
         keyboard: "/novnc/include/keyboard.js",
         keymap: "/novnc/include/ast2100.js",
         patches: Box::leak(patches.into_boxed_slice()),
+        changes: Box::leak(changes.into_boxed_slice()),
     }
 }

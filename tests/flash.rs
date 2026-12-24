@@ -87,7 +87,7 @@ fn only_supermicros_390_or_a_build_its_report_vouches_for_is_taken() {
         "{:?}",
         image.said
     );
-    assert!(image.said.iter().any(|line| line == "ok the 2 files the patch changes are 3.90's own: /novnc/include/keyboard.js, /page/man_ikvm_html5_bootstrap.www"));
+    assert!(image.said.iter().any(|line| line == "ok the 3 files the patch changes are 3.90's own: /novnc/include/keyboard.js, /page/man_ikvm_html5_bootstrap.www, /lib/libipmi.so"));
     assert_eq!(
         image.scripts,
         [("/novnc/include/keyboard.js".to_string(), sha256(testing::KEYBOARD.as_bytes()))],
@@ -103,7 +103,7 @@ fn only_supermicros_390_or_a_build_its_report_vouches_for_is_taken() {
     for line in [
         "ok it reads whole: every image's CRC-32, the uImage's, both cramfs's and ATEN's footer, version 3.90",
         "ok a repack with no change is the same 33554432 bytes",
-        "ok the 2 files the patch changes are the patch's: /novnc/include/keyboard.js, /page/man_ikvm_html5_bootstrap.www",
+        "ok the 3 files the patch changes are the patch's: /novnc/include/keyboard.js, /page/man_ikvm_html5_bootstrap.www, /lib/libipmi.so",
         "ok each of the table's 106 keys comes out through the BMC's Keymap as its own USB HID usage",
     ] {
         assert!(image.said.iter().any(|said| said == line), "{line:?} in {:#?}", image.said);
@@ -293,6 +293,9 @@ enum After {
     NeverBack,
     /// Restarts onto 3.89 and 3.90's own files, as if the flash hadn't written.
     Unwritten,
+    /// Refuses it before anything is erased, its progress at 255, and restarts as it was, as a build of ours does that
+    /// can't hold the system it runs in memory.
+    Refuses,
 }
 
 /// How the stand-in answers the flash's start.
@@ -682,17 +685,17 @@ impl StandIn {
                 answer(200, &[("content-type", "text/html")], "\n")
             }
             ("POST", "/cgi/upgrade_process.cgi") if csrf && text.starts_with("fwtype=0&time_stamp=") => {
-                let percent = state.progress;
+                let percent = if self.after == After::Refuses { 255 } else { state.progress };
                 if state.flashing.is_some() {
                     state.progress = (percent + 50).min(100);
                 }
                 if percent >= 100 {
-                    // The poll that reads 100 has the BMC restart onto what it flashed.
+                    // The poll that reads 100 has the BMC restart onto what it flashed; a refusal, as it was.
                     let flashed = state.flashing.take().unwrap();
                     match self.after {
                         After::ComesBack => state.running = Running::of(&flashed),
                         After::Unwritten => state.running.version = "3.89".to_string(),
-                        After::NeverBack => {}
+                        After::NeverBack | After::Refuses => {}
                     }
                     state.restarts += 1;
                     state.down = if self.after == After::NeverBack { Down::Forever } else { Down::Dropping(3) };
@@ -1141,6 +1144,25 @@ async fn a_refused_image_stops_with_nothing_flashed() {
         "{lines:#?}"
     );
     says_no_secret(&lines);
+}
+
+/// 255 isn't a flash that is done, though Supermicro's page takes any number from 100 on for one.
+#[tokio::test]
+async fn a_flash_the_bmc_refuses_is_said_with_nothing_erased_and_its_restart_waited_for() {
+    let bmc = StandIn::start(Upload::Takes, After::Refuses).await;
+    let dir = tempfile::tempdir().unwrap();
+    let image = build_in(dir.path());
+    let (lines, log) = collected();
+    assert!(!flash::write(&bmc.login(), &image, &built().firmware, &QUICK, &log).await.unwrap());
+    let lines = lines.lock().unwrap().clone();
+    assert!(!lines.iter().any(|line| line.contains("the flash is done")), "{lines:#?}");
+    let refused = lines.iter().position(|line| {
+        line == "NOT OK the BMC gives its flash's progress as 255: that is how it says that its update failed. A BMC that already runs this tool's firmware says it when it can't hold the system it runs in memory: then it has erased nothing, and restarts by itself onto what it ran before, which frees its memory. Once it is back, run this again"
+    });
+    let after = &lines[refused.unwrap_or_else(|| panic!("{lines:#?}")) + 1..];
+    assert!(after.last().unwrap().starts_with("ok the BMC answers again"), "{after:#?}");
+    assert!(!after.iter().any(|line| line.contains("Recovery")), "{after:#?}");
+    assert_eq!(bmc.state.lock().unwrap().restarts, 2, "before the update, and after its refusal");
 }
 
 #[tokio::test]

@@ -5,26 +5,27 @@
 //!
 //! It proves on the real image what the other tests prove on images laid out as it: the zip and image are 3.90's by
 //! their SHA-256; every region's CRC-32 and the footer check; the kernel's partitions are the ones testing::PARTITIONS
-//! gives; a repack with no change is the same 33,554,432 bytes; each of the four diffs applies to 3.90's file and gives
-//! the file the patch names, by both SHA-256s, and so does each of version 0.1.0's; the key table matches 3.90's own
-//! Keymap; the iKVM page, as the BMC serves it filled in, 3.90's own or version 0.1.0's, is patched in flight as the
+//! gives; a repack with no change is the same 33,554,432 bytes; each of the five diffs applies to 3.90's file and gives
+//! the file the patch names, by both SHA-256s, and so does each of version 0.1.0's; 3.90's own library is changed in its
+//! three places and no other; the key table matches 3.90's own Keymap; the iKVM page, as the BMC serves it filled in, 3.90's own or version 0.1.0's, is patched in flight as the
 //! preview patches it, and holds the dialog that the browser can't record the picture where a browser leaves it out;
-//! the patched image reads back whole, differs only in the web filesystem's partition and the index's entry for it, and
-//! is the image [`BUILT`] names, byte for byte; and no file of this repository holds a run of the vendor's web
+//! the patched image reads back whole, differs only in the two filesystems' partitions and the index's entries for
+//! them, and is the image [`BUILT`] names, byte for byte; and no file of this repository holds a run of the vendor's web
 //! filesystem longer than one line of it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use x10_ikvm_fix::image::Image;
+use x10_ikvm_fix::image::{Files, Image};
 use x10_ikvm_fix::kernel::Partition;
+use x10_ikvm_fix::library::{CODE, CODE_AT, FIRST_ERASE_AT};
 use x10_ikvm_fix::live::{Kind, Passed, pass, prepare};
 use x10_ikvm_fix::patch::{GAP, X10_390, build, differing, key_table, load, patched_files};
 use x10_ikvm_fix::sha256;
 use x10_ikvm_fix::testing::{PARTITIONS, as_served};
 
 /// The SHA-256 of the image `build` makes from Supermicro's 3.90 with this patch.
-const BUILT: &str = "1329747cfa984f6501ef65dd3fdbdeac60ef7ab7148abcea78007fec5cad3379";
+const BUILT: &str = "9471960d48830cbe8b791d102c18ce4aa4d025101330cc2152b8ccd00cc7c6ac";
 
 fn image() -> Vec<u8> {
     let path =
@@ -62,17 +63,27 @@ fn the_real_390_reads_whole_patches_as_the_diffs_say_and_builds_the_image_named(
         "[img]: 1700000 71a00a e79c6557 out_webfs_img.bin"
     );
 
-    let (same, _) = image.rebuild(&BTreeMap::new()).unwrap();
+    let (same, _) = image.rebuild(&Files::default()).unwrap();
     assert!(same == bytes, "a repack with no change is the same bytes");
 
     let patched = patched_files(&image, &X10_390).unwrap();
     for patch in X10_390.patches {
-        assert_eq!(sha256(&patched[patch.path]), patch.patched, "{}", patch.path);
+        assert_eq!(sha256(&patched.web[patch.path]), patch.patched, "{}", patch.path);
         for earlier in patch.earlier {
             let (file, diff) = patch.apply_earlier(earlier, &image.web.read(patch.path).unwrap()).unwrap();
             assert_eq!(sha256(&file), earlier.patched, "{} as version {} made it", patch.path, earlier.version);
             let back = diff.reversed().apply(std::str::from_utf8(&file).unwrap()).unwrap();
             assert_eq!(sha256(back.as_bytes()), patch.original, "{} undone", patch.path);
+        }
+    }
+    for change in X10_390.changes {
+        let (own, changed) = (image.root.read(change.path).unwrap(), &patched.root[change.path]);
+        assert_eq!((sha256(&own), sha256(changed)), (change.original.to_string(), change.changed.to_string()));
+        // The code's program header is 3.90's second, 84 bytes in: its length in the file and in memory.
+        let places = [100..108, FIRST_ERASE_AT..FIRST_ERASE_AT + 4, CODE_AT..CODE_AT + CODE.len()];
+        assert_eq!(own.len(), changed.len(), "nothing moves");
+        for range in differing(&own, changed, 1) {
+            assert!(places.iter().any(|place| place.start <= range.start && range.end <= place.end), "{range:x?}");
         }
     }
     assert_eq!(

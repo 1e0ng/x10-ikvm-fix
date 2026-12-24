@@ -1,0 +1,5 @@
+# hold/, the machine code for the BMC: ARMv5, laid out by its own link.ld, with nothing linked in, by the lld that Rust
+# ships with (once: `rustup toolchain install 1.99.1 --profile minimal --target armv5te-unknown-linux-musleabi`).
+[target.armv5te-unknown-linux-musleabi]
+linker = "rust-lld"
+rustflags = ["-Clink-self-contained=no", "-Crelocation-model=pic", "-Cforce-unwind-tables=no"]

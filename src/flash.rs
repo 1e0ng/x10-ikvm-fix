@@ -30,8 +30,9 @@
 //!    60 s for that answer: on 23 Dec 2026 a BMC crashed as this then opened a connection, the TLS code it needed thrown
 //!    out and erased.
 //! 5. **The flash.** `main_fw_upgrade` asks `/cgi/upgrade_process.cgi` with `fwtype=0` every 3 s, 6 s each at most,
-//!    its answer `<IPMI><percent>N</percent></IPMI>` ([`progress`]), until it reads 100 or more; that asking, an
-//!    administrator's, has the BMC restart onto the new firmware.
+//!    its answer `<IPMI><percent>N</percent></IPMI>` ([`progress`]), until it reads 100; that asking, an
+//!    administrator's, has the BMC restart onto the new firmware. A BMC that already runs this tool's firmware, and can't
+//!    hold the system it runs in memory, erases nothing, says 255 there, and restarts by itself ([`REFUSED`]).
 //! 6. **The restart**, waited for over HTTPS: a new connection every 10 s until the BMC no longer answers, 5 minutes at
 //!    most, then every 20 s until it answers again, 10 minutes at most ([`Timing::BMC`]); sparse, so that a network's
 //!    intrusion prevention doesn't take it for a scan.
@@ -50,7 +51,6 @@
 //! ([`plan`]), none of the update's pages touched. Each step is logged with its HTTP status; never the login, a cookie
 //! nor a CSRF token, nor a page's text, which ends with one.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -58,7 +58,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use reqwest::StatusCode;
 
 use crate::bmc::{self, Bmc, Login, RESET_CGI, RESET_PAGE, ajax_body, element, encode_uri_component};
-use crate::image::Image;
+use crate::image::{Files, Image};
 use crate::patch::{self, BUILT_BY, Firmware};
 use crate::preview::Log;
 use crate::time::{js_date, now};
@@ -313,7 +313,7 @@ pub fn checked(path: &Path, firmware: &Firmware) -> Result<Checked> {
     said.push(format!(
         "ok it reads whole: every image's CRC-32, the uImage's, both cramfs's and ATEN's footer, version {version}"
     ));
-    let (same, _) = image.rebuild(&BTreeMap::new()).context("repacking the image with no change")?;
+    let (same, _) = image.rebuild(&Files::default()).context("repacking the image with no change")?;
     ensure!(same == bytes, "a repack of the image with no change isn't the same bytes");
     said.push(format!("ok a repack with no change is the same {} bytes", bytes.len()));
     for patch in firmware.patches {
@@ -333,8 +333,17 @@ pub fn checked(path: &Path, firmware: &Firmware) -> Result<Checked> {
             ),
         }
     }
+    for change in firmware.changes {
+        let sha = sha256(&image.root.read(change.path)?);
+        let (wanted, whose) = match kind {
+            Kind::Original => (change.original, "3.90's own"),
+            Kind::Built { .. } => (change.changed, "the patch's"),
+        };
+        ensure!(sha == wanted, "the image's {} has the SHA-256 {sha}, not {wanted}, {whose}", change.path);
+    }
     let whose = if kind == Kind::Original { "3.90's own" } else { "the patch's" };
-    let paths: Vec<&str> = firmware.patches.iter().map(|patch| patch.path).collect();
+    let changes = firmware.changes.iter().map(|change| change.path);
+    let paths: Vec<&str> = firmware.patches.iter().map(|patch| patch.path).chain(changes).collect();
     said.push(format!("ok the {} files the patch changes are {whose}: {}", paths.len(), paths.join(", ")));
     said.push(format!("ok {}", patch::key_table(&image, firmware)?));
 
@@ -615,13 +624,19 @@ impl Stage {
 enum Flashed {
     /// Stopped before anything was written, why said.
     Stopped,
-    /// The progress read this, 100 or more.
-    Done(u32),
+    /// The progress read 100 %.
+    Done,
+    /// The progress read this, more than 100: the update failed ([`REFUSED`]).
+    Refused(u32),
     /// The BMC stopped answering after this progress, and is taken for restarting.
     Lost(Option<u32>),
     /// No end within the time given, this the last progress read.
     TimedOut(Option<u32>),
 }
+
+/// What a progress of more than 100, 255, means: what a BMC that runs this tool's firmware says when it can't hold the
+/// system it runs in memory (hold/; library.rs), and how 3.90 itself marks an update that failed.
+pub const REFUSED: &str = "that is how it says that its update failed. A BMC that already runs this tool's firmware says it when it can't hold the system it runs in memory: then it has erased nothing, and restarts by itself onto what it ran before, which frees its memory. Once it is back, run this again";
 
 /// What to do if the BMC doesn't come back, as the README's "The way back" gives it.
 pub fn recovery(firmware: &Firmware) -> String {
@@ -909,8 +924,10 @@ async fn steps(bmc: &mut Bmc, stage: &mut Stage, checked: &Checked, timing: &Tim
                     );
                 }
                 last = Some(percent);
-                if percent >= 100 {
-                    return Ok(Flashed::Done(percent));
+                match percent {
+                    0..100 => {}
+                    100 => return Ok(Flashed::Done),
+                    _ => return Ok(Flashed::Refused(percent)),
                 }
             }
             Err(error) => {
@@ -1014,9 +1031,16 @@ pub async fn write(login: &Login, image: &Path, firmware: &Firmware, timing: &Ti
     say(log, "done POST /cgi/login.cgi: signed in");
     let mut stage = Stage::Nothing;
     let gone = match steps(&mut bmc, &mut stage, &checked, timing, log).await {
-        Ok(Flashed::Done(percent)) => {
-            say(log, format!("ok the flash is done: its progress read {percent} %"));
+        Ok(Flashed::Done) => {
+            say(log, "ok the flash is done: its progress read 100 %");
             false
+        }
+        Ok(Flashed::Refused(percent)) => {
+            say(log, format!("NOT OK the BMC gives its flash's progress as {percent}: {REFUSED}"));
+            if restarted(&login.url, false, "the failed flash", timing, log).await == Restart::Gone {
+                say(log, recovery(firmware));
+            }
+            return Ok(false);
         }
         Ok(Flashed::Lost(last)) => {
             let at = last.map_or("before any progress".to_string(), |percent| format!("at {percent} %"));

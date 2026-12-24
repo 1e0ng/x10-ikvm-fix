@@ -46,8 +46,9 @@ pub const ROOTFS: &str = "out_rootfs_img.bin";
 pub const KERNEL: &str = "out_kernel.bin";
 pub const WEBFS: &str = "out_webfs_img.bin";
 pub const IMAGES: [(&str, &str); 4] =
-    [(UBOOT, "bootloader"), (ROOTFS, "rootFS"), (KERNEL, "kernel"), (WEBFS, WEB_PARTITION)];
-/// The kernel's names for the web filesystem's partition, and the index's.
+    [(UBOOT, "bootloader"), (ROOTFS, ROOT_PARTITION), (KERNEL, "kernel"), (WEBFS, WEB_PARTITION)];
+/// The kernel's names for the two filesystems' partitions, and the index's.
+pub const ROOT_PARTITION: &str = "rootFS";
 pub const WEB_PARTITION: &str = "webpage";
 pub const INDEX_PARTITION: &str = "uboot_env";
 
@@ -239,6 +240,21 @@ impl Fill {
     }
 }
 
+/// Files to put in place of an image's own, whole, by their paths in the root filesystem, `/` on the BMC, and in the web
+/// filesystem, `/web` there.
+#[derive(Debug, Clone, Default)]
+pub struct Files {
+    pub root: BTreeMap<String, Vec<u8>>,
+    pub web: BTreeMap<String, Vec<u8>>,
+}
+
+/// The zlib level each filesystem's new files are compressed at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Levels {
+    pub root: u32,
+    pub web: u32,
+}
+
 /// The image, read and checked.
 #[derive(Debug, Clone)]
 pub struct Image<'a> {
@@ -257,7 +273,7 @@ impl<'a> Image<'a> {
     /// `bytes`, checked throughout: the index lists 3.90's four images in its order, each at the start of the kernel's
     /// partition for it and within it, each its CRC-32; the uImage's header and data match theirs; both cramfs
     /// filesystems read whole ([`Cramfs::parse`]), the root's as long as its entry, the web's 10 bytes shorter, the
-    /// footer right after it, its two infos those of the index's entries; the rest of the web partition erased, and the
+    /// footer right after it, its two infos those of the index's entries; the rest of both partitions erased, and the
     /// index's partition zeros after it. An error says what didn't match.
     pub fn parse(bytes: &'a [u8]) -> Result<Image<'a>> {
         ensure!(bytes.len() == SIZE, "the image is {} bytes, not the flash's {SIZE}", bytes.len());
@@ -313,6 +329,14 @@ impl<'a> Image<'a> {
             root.bytes.len(),
             root_entry.length
         );
+        let root_partition = kernel::named(&partitions, ROOT_PARTITION)?;
+        ensure!(
+            matches!(
+                Fill::of(&bytes[root_entry.range().end..root_partition.range().end]),
+                Fill::Erased | Fill::Nothing
+            ),
+            "the root filesystem's partition isn't erased after it"
+        );
 
         let web_entry = index.get(WEBFS)?;
         let web_partition = kernel::named(&partitions, WEB_PARTITION)?;
@@ -355,6 +379,11 @@ impl<'a> Image<'a> {
         Ok(Image { bytes, partitions, uimage, index, footer, footer_at, root, web })
     }
 
+    /// The kernel's partition for the root filesystem.
+    pub fn root_partition(&self) -> &Partition {
+        kernel::named(&self.partitions, ROOT_PARTITION).expect("checked by parse")
+    }
+
     /// The kernel's partition for the web filesystem.
     pub fn web_partition(&self) -> &Partition {
         kernel::named(&self.partitions, WEB_PARTITION).expect("checked by parse")
@@ -365,62 +394,86 @@ impl<'a> Image<'a> {
         kernel::named(&self.partitions, INDEX_PARTITION).expect("checked by parse")
     }
 
-    /// The image again, its web filesystem rebuilt with `replacements` ([`Cramfs::rebuild`]): the footer right after
-    /// it, its web info anew, and the rest of the partition erased; the index's entry for it given its new length and
-    /// CRC-32, the index's old text zeroed first. Everything else the same bytes. With no replacement, the same image.
-    /// The replaced files are compressed at zlib's best, 9, or, where that gives the web filesystem a CRC-32 the footer
-    /// reads two ways ([`Footer::info`]), at the next level down that doesn't: the image, and the level. An error if
-    /// the web filesystem and the footer would outgrow the kernel's partition for them.
-    pub fn rebuild(&self, replacements: &BTreeMap<String, Vec<u8>>) -> Result<(Vec<u8>, u32)> {
-        let mut tried = Vec::new();
-        for level in (1..=9).rev() {
-            let web = self.web.rebuild(replacements, level)?;
-            match self.with_web(&web)? {
-                Some(image) => return Ok((image, level)),
-                None if replacements.is_empty() => break,
-                None => tried.push(level),
-            }
-        }
-        bail!(
-            "the rebuilt web filesystem's CRC-32 has fewer than 8 hex digits at every zlib level tried, {tried:?}, so ATEN's footer would read it two ways"
-        )
-    }
+    /// The image again, its root and web filesystems rebuilt with `files` ([`Cramfs::rebuild`]): the footer right after
+    /// the web filesystem, its infos of both anew, and the rest of each partition erased; the index's entries for both
+    /// given their new lengths and CRC-32s, the index's old text zeroed first. Everything else the same bytes. With no
+    /// file, the same image. The files are compressed at zlib's best, 9, or, where that gives their filesystem a CRC-32
+    /// the footer reads two ways ([`Footer::info`]), at the next level down that doesn't: the image, and the levels. An
+    /// error if a filesystem, the web's with the footer, would outgrow the kernel's partition for it.
+    pub fn rebuild(&self, files: &Files) -> Result<(Vec<u8>, Levels)> {
+        let (root, root_level) = self.rebuilt(&self.root, &files.root, self.root_partition(), 0, "root", b"")?;
+        let covered = &self.footer.bytes()[..FOOTER_COVERED];
+        let (web, web_level) = self.rebuilt(&self.web, &files.web, self.web_partition(), FOOTER, "web", covered)?;
 
-    /// The image with `web` in place of its web filesystem, the footer and index as [`Image::rebuild`] says; none if
-    /// its CRC-32 is one the footer reads two ways.
-    fn with_web(&self, web: &[u8]) -> Result<Option<Vec<u8>>> {
-        let partition = self.web_partition().range();
-        ensure!(
-            web.len() + FOOTER <= partition.len(),
-            "the web filesystem would be {:#x} bytes, which with the footer's {FOOTER} outgrows its partition, {:#x} bytes from {:#x}, as the kernel's table gives it",
-            web.len(),
-            partition.len(),
-            partition.start
-        );
         let mut out = self.bytes.to_vec();
-        out[partition.start..partition.start + web.len()].copy_from_slice(web);
-        let footer_at = partition.start + web.len();
-        let mut footer = self.footer.clone();
-        out[footer_at..footer_at + FOOTER_COVERED].copy_from_slice(&footer.bytes()[..FOOTER_COVERED]);
-        let length = web.len() + FOOTER_COVERED;
-        let crc = crate::crc32(&out[partition.start..partition.start + length]);
-        let length = u32::try_from(length)?;
-        if crc < 0x1000_0000 {
-            return Ok(None);
-        }
-        footer.webfs = Footer::info(crc, length).context("the rebuilt web filesystem")?;
-        out[footer_at..footer_at + FOOTER].copy_from_slice(&footer.bytes());
-        out[footer_at + FOOTER..partition.end].fill(0xFF);
+        let (root_area, web_area) = (self.root_partition().range(), self.web_partition().range());
+        let root_end = root_area.start + root.len();
+        out[root_area.start..root_end].copy_from_slice(&root);
+        out[root_end..root_area.end].fill(0xFF);
+        let footer_at = web_area.start + web.len();
+        out[web_area.start..footer_at].copy_from_slice(&web);
+        out[footer_at..footer_at + FOOTER_COVERED].copy_from_slice(covered);
+        out[footer_at + FOOTER..web_area.end].fill(0xFF);
 
         let mut index = self.index.clone();
-        let entry = index.get_mut(WEBFS)?;
-        entry.length = length;
-        entry.crc = crc;
+        for (name, start, length) in
+            [(ROOTFS, root_area.start, root.len()), (WEBFS, web_area.start, web.len() + FOOTER_COVERED)]
+        {
+            let entry = index.get_mut(name)?;
+            entry.length = u32::try_from(length)?;
+            entry.crc = crate::crc32(&out[start..start + length]);
+        }
+        let info = |name: &str| -> Result<[u8; 8]> {
+            let entry = index.get(name)?;
+            Footer::info(entry.crc, entry.length).with_context(|| format!("the rebuilt {name}"))
+        };
+        let footer = Footer { rootfs: info(ROOTFS)?, webfs: info(WEBFS)?, ..self.footer.clone() };
+        out[footer_at..footer_at + FOOTER].copy_from_slice(&footer.bytes());
+
         let (old, new) = (self.index.text(), index.text());
         ensure!(new.len() <= self.index_partition().size as usize, "the index would outgrow its partition");
         out[INDEX_AT..INDEX_AT + old.len().max(new.len())].fill(0);
         out[INDEX_AT..INDEX_AT + new.len()].copy_from_slice(&new);
-        Ok(Some(out))
+        Ok((out, Levels { root: root_level, web: web_level }))
+    }
+
+    /// `fs`, the filesystem called `name`, written again with `files` for `partition`, whose last `after` bytes are to
+    /// stay free, at the highest level whose CRC-32, over it and `covered` after it, has the 8 hex digits the footer
+    /// reads one way: it, and the level.
+    fn rebuilt(
+        &self,
+        fs: &Cramfs,
+        files: &BTreeMap<String, Vec<u8>>,
+        partition: &Partition,
+        after: usize,
+        name: &str,
+        covered: &[u8],
+    ) -> Result<(Vec<u8>, u32)> {
+        let partition = partition.range();
+        let mut tried = Vec::new();
+        for level in (1..=9).rev() {
+            let bytes = fs.rebuild(files, level)?;
+            ensure!(
+                bytes.len() + after <= partition.len(),
+                "the {name} filesystem would be {:#x} bytes, which with the {after} after it outgrows its partition, {:#x} bytes from {:#x}, as the kernel's table gives it",
+                bytes.len(),
+                partition.len(),
+                partition.start
+            );
+            let mut hasher = crc32fast::Hasher::new();
+            hasher.update(&bytes);
+            hasher.update(covered);
+            if hasher.finalize() >= 0x1000_0000 {
+                return Ok((bytes, level));
+            }
+            tried.push(level);
+            if files.is_empty() {
+                break;
+            }
+        }
+        bail!(
+            "the rebuilt {name} filesystem's CRC-32 has fewer than 8 hex digits at every zlib level tried, {tried:?}, so ATEN's footer would read it two ways"
+        )
     }
 
     /// What the image holds, partition by partition, as the kernel maps the flash, and what lies between them.
@@ -483,13 +536,14 @@ impl<'a> Image<'a> {
     }
 }
 
-/// The bytes of `image` that may differ after [`Image::rebuild`]: the web filesystem's partition, and the index from its
-/// entry for the web filesystem to the end of the longer of `image`'s text and `rebuilt`'s.
+/// The bytes of `image` that may differ after [`Image::rebuild`]: the root filesystem's partition; the web
+/// filesystem's; and the index, from its entry for the root filesystem to the end of the longer of `image`'s text and
+/// `rebuilt`'s, in which only the two filesystems' entries may.
 pub fn rebuilt_areas(image: &Image, rebuilt: &Image) -> Result<Vec<Range<usize>>> {
-    let from = INDEX_AT + image.index.offset_of(WEBFS)?;
-    let to = INDEX_AT + image.index.text().len().max(rebuilt.index.text().len());
-    if image.index.offset_of(WEBFS)? != rebuilt.index.offset_of(WEBFS)? {
-        bail!("the rebuilt index's entries before the web filesystem's changed");
+    for name in [UBOOT, KERNEL] {
+        ensure!(image.index.get(name)? == rebuilt.index.get(name)?, "the rebuilt index's entry for {name} changed");
     }
-    Ok(vec![image.web_partition().range(), from..to])
+    let from = INDEX_AT + image.index.offset_of(ROOTFS)?;
+    let to = INDEX_AT + image.index.text().len().max(rebuilt.index.text().len());
+    Ok(vec![image.root_partition().range(), image.web_partition().range(), from..to])
 }

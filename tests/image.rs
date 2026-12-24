@@ -1,10 +1,10 @@
 //! The image (src/image.rs, src/kernel.rs, src/zip.rs) on images laid out as 3.90's (src/testing.rs): its index, its
-//! footer and its kernel's partition table read and checked, a repack with no change the same bytes, the web
-//! filesystem bounded by its partition, and Supermicro's zip read.
+//! footer and its kernel's partition table read and checked, a repack with no change the same bytes, both filesystems
+//! rebuilt in their partitions and bounded by them, and Supermicro's zip read.
 
 use std::collections::BTreeMap;
 
-use x10_ikvm_fix::image::{self, Entry, Footer, INDEX_AT, Image, Index};
+use x10_ikvm_fix::image::{self, Entry, Files, Footer, INDEX_AT, Image, Index, Levels};
 use x10_ikvm_fix::kernel::{self, Partition};
 use x10_ikvm_fix::testing::{self, PARTITIONS};
 
@@ -41,7 +41,8 @@ fn an_image_laid_out_as_390_reads_whole_and_its_map_says_where_everything_is() {
 fn a_repack_with_no_change_is_the_same_image() {
     let bytes = testing::web_image();
     let image = Image::parse(&bytes).unwrap();
-    let (same, _) = image.rebuild(&BTreeMap::new()).unwrap();
+    let (same, levels) = image.rebuild(&Files::default()).unwrap();
+    assert_eq!(levels, Levels { root: 9, web: 9 });
     assert!(same == bytes);
 }
 
@@ -50,10 +51,10 @@ fn a_rebuilt_image_moves_its_footer_and_index_entry_with_its_web_filesystem_and_
     let bytes = testing::web_image();
     let image = Image::parse(&bytes).unwrap();
     let longer = testing::noise(5000, 11);
-    let replacements = BTreeMap::from([("/page/long.www".to_string(), longer.clone())]);
-    let (rebuilt, level) = image.rebuild(&replacements).unwrap();
+    let web = BTreeMap::from([("/page/long.www".to_string(), longer.clone())]);
+    let (rebuilt, levels) = image.rebuild(&Files { web, ..Files::default() }).unwrap();
     let after = Image::parse(&rebuilt).unwrap();
-    assert!((1..=9).contains(&level));
+    assert!((1..=9).contains(&levels.web));
     assert_eq!(after.web.read("/page/long.www").unwrap(), longer);
     assert_eq!(after.footer_at, 0x170_0000 + after.web.bytes.len());
     let entry = after.index.get(image::WEBFS).unwrap();
@@ -63,16 +64,43 @@ fn a_rebuilt_image_moves_its_footer_and_index_entry_with_its_web_filesystem_and_
 }
 
 #[test]
-fn a_web_filesystem_that_would_outgrow_its_partition_is_refused() {
+fn a_rebuilt_root_filesystem_starts_where_it_did_and_its_footer_and_index_entry_follow_it() {
     let bytes = testing::web_image();
     let image = Image::parse(&bytes).unwrap();
-    let huge = testing::noise(0x80_0000, 12);
-    let replacements = BTreeMap::from([("/page/long.www".to_string(), huge)]);
-    let error = image.rebuild(&replacements).unwrap_err().to_string();
-    assert!(
-        error.contains("outgrows its partition, 0x840000 bytes from 0x1700000, as the kernel's table gives it"),
-        "{error}"
-    );
+    // One longer than the file it replaces, and one shorter by more than a page.
+    let (longer, shorter) = (testing::noise(9000, 13), testing::noise(0xF_C000, 14));
+    for (path, file) in [("/etc/version", longer), ("/usr/local/noise", shorter)] {
+        let root = BTreeMap::from([(path.to_string(), file.clone())]);
+        let (rebuilt, _) = image.rebuild(&Files { root, ..Files::default() }).unwrap();
+        let after = Image::parse(&rebuilt).unwrap();
+        assert_eq!(after.root.read(path).unwrap(), file);
+        assert_eq!(after.root.read(testing::LIBRARY).unwrap(), testing::library(), "the others as they were");
+        let entry = after.index.get(image::ROOTFS).unwrap();
+        assert_eq!((entry.start, entry.length as usize), (0x40_0000, after.root.bytes.len()));
+        assert_eq!(after.footer.rootfs, Footer::info(entry.crc, entry.length).unwrap());
+        assert_eq!(after.footer.webfs, image.footer.webfs);
+        let root_end = 0x40_0000 + after.root.bytes.len();
+        assert!(rebuilt[root_end..0x140_0000].iter().all(|&byte| byte == 0xFF), "erased after it");
+        assert_eq!(&rebuilt[0x140_0000..0x170_0000], &bytes[0x140_0000..0x170_0000], "the kernel's partition the same");
+        assert_eq!(after.web.bytes, image.web.bytes, "the web filesystem the same");
+        assert_eq!(after.footer_at, image.footer_at);
+    }
+}
+
+#[test]
+fn a_filesystem_that_would_outgrow_its_partition_is_refused() {
+    let bytes = testing::web_image();
+    let image = Image::parse(&bytes).unwrap();
+    let huge = |path: &str, size| BTreeMap::from([(path.to_string(), testing::noise(size, 12))]);
+    let web = Files { web: huge("/page/long.www", 0x80_0000), ..Files::default() };
+    let root = Files { root: huge("/etc/version", 0xF8_0000), ..Files::default() };
+    for (files, said) in [
+        (web, "outgrows its partition, 0x840000 bytes from 0x1700000, as the kernel's table gives it"),
+        (root, "outgrows its partition, 0x1000000 bytes from 0x400000, as the kernel's table gives it"),
+    ] {
+        let error = image.rebuild(&files).unwrap_err().to_string();
+        assert!(error.contains(said), "{error}");
+    }
 }
 
 #[test]
@@ -142,6 +170,9 @@ fn an_image_whose_crc_or_footer_is_off_is_refused() {
         Image::parse(&erased).unwrap_err().to_string(),
         "the web filesystem's partition isn't erased after the footer"
     );
+    let mut erased = bytes.clone();
+    erased[0x13F_FFFF] = 0;
+    assert_eq!(Image::parse(&erased).unwrap_err().to_string(), "the root filesystem's partition isn't erased after it");
 
     assert!(Image::parse(&bytes[..bytes.len() - 1]).is_err());
 }

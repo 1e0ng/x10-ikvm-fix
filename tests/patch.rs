@@ -1,12 +1,12 @@
 //! The patch (src/patch.rs) on an image laid out as 3.90's, its firmware known by SHA-256 as 3.90's is
 //! (src/testing.rs): loaded from its zip or alone, refused if it isn't the firmware's own, patched by its diffs, and
 //! compared with the original byte range by byte range; what the BMC serves against the image's files
-//! (src/served.rs); 3.90's own four diffs, and version 0.1.0's, which carry our lines and only a few of the vendor's,
+//! (src/served.rs); 3.90's own five diffs, and version 0.1.0's, which carry our lines and only a few of the vendor's,
 //! for context; and the stand-ins those diffs apply to, with none of the vendor's lines but these (src/testing.rs).
 
 use x10_ikvm_fix::diff::{Diff, Hunk, Line};
 use x10_ikvm_fix::image::Image;
-use x10_ikvm_fix::patch::{Firmware, X10_390, build, differing, load, outside_of, patched_files};
+use x10_ikvm_fix::patch::{Change, Firmware, X10_390, build, differing, load, outside_of, patched_files};
 use x10_ikvm_fix::served::{self, Verdict};
 use x10_ikvm_fix::{sha256, testing};
 
@@ -38,7 +38,7 @@ fn the_firmware_is_known_by_its_zips_and_its_images_sha256() {
 }
 
 #[test]
-fn the_patched_image_differs_only_in_the_web_partition_and_its_index_entry_and_its_report_proves_it() {
+fn the_patched_image_differs_only_in_its_filesystems_and_their_index_entries_and_its_report_proves_it() {
     let (bin, _, firmware) = setup();
     let built = build(&bin, &firmware).unwrap();
     let after = Image::parse(&built.image).unwrap();
@@ -48,6 +48,9 @@ fn the_patched_image_differs_only_in_the_web_partition_and_its_index_entry_and_i
     assert_eq!(after.web.read("/novnc/include/keyboard.js").unwrap(), testing::keyboard_patched().into_bytes());
     assert_eq!(after.web.read("/page/man_ikvm_html5_bootstrap.www").unwrap(), testing::PAGE_PATCHED.as_bytes());
     assert_eq!(after.web.read("/js/one.js").unwrap(), b"var same = 1;\n");
+    let library = after.root.read(testing::LIBRARY).unwrap();
+    assert_eq!(library, x10_ikvm_fix::library::held(&testing::library()).unwrap());
+    assert_eq!(after.root.read("/etc/version").unwrap(), b"3.90\n");
     let report = &built.report;
     assert!(report.starts_with("a test firmware laid out as 3.90, patched by x10-ikvm-fix "), "{report}");
     assert!(report.contains("A repack with no change: the same 33554432 bytes, SHA-256 "), "{report}");
@@ -57,10 +60,13 @@ fn the_patched_image_differs_only_in_the_web_partition_and_its_index_entry_and_i
     assert!(report.contains(&format!("/novnc/include/keyboard.js: {} bytes, SHA-256 ", testing::KEYBOARD.len())));
     assert!(report.contains("compressed blocks byte for byte 3.90's, read back."));
     assert!(!report.contains("OUTSIDE"));
-    assert!(report.contains("No byte differs outside 0x1700000-0x1f40000 (the web filesystem's partition, its cramfs and ATEN's footer) and 0x1fc00"));
-    assert!(report.contains("  0x0000000-0x1700000 (24117248 bytes): SHA-256 "));
+    assert!(report.contains("/lib/libipmi.so: 1224704 bytes, SHA-256 "), "{report}");
+    assert!(report.contains("No byte differs outside 0x0400000-0x1400000 (the root filesystem's partition), 0x1700000-0x1f40000 (the web filesystem's, its cramfs and ATEN's footer) and 0x1fc00"));
+    assert!(report.contains("  0x0000000-0x0400000 (4194304 bytes): SHA-256 "));
+    assert!(report.contains("  0x1400000-0x1700000 (3145728 bytes): SHA-256 "));
     assert!(built.summary.starts_with("ok the patched image: 33554432 bytes, SHA-256 "));
-    assert_eq!(&built.image[..0x170_0000], &bin[..0x170_0000]);
+    assert_eq!(&built.image[..0x40_0000], &bin[..0x40_0000]);
+    assert_eq!(&built.image[0x140_0000..0x170_0000], &bin[0x140_0000..0x170_0000]);
     assert_eq!(&built.image[0x1F4_0000..0x1FC_0000], &bin[0x1F4_0000..0x1FC_0000]);
 }
 
@@ -75,6 +81,27 @@ fn an_image_whose_files_arent_the_firmwares_own_is_refused() {
         error.starts_with("not the firmware this patch is for: /novnc/include/keyboard.js has the SHA-256 "),
         "{error}"
     );
+}
+
+/// The library, the one file of the root filesystem that changes, is known before and after as each page is.
+#[test]
+fn a_library_that_isnt_the_firmwares_own_or_comes_out_otherwise_builds_nothing() {
+    let (bin, _, known) = setup();
+    let with = |change: fn(&mut Change)| {
+        let mut changes = known.changes.to_vec();
+        change(&mut changes[0]);
+        Firmware { changes: Box::leak(changes.into_boxed_slice()), ..known }
+    };
+    const ANOTHER: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+    let error = build(&bin, &with(|change| change.original = ANOTHER)).unwrap_err().to_string();
+    assert!(error.starts_with("not the firmware this patch is for: /lib/libipmi.so has the SHA-256 "), "{error}");
+    let error = build(&bin, &with(|change| change.changed = ANOTHER)).unwrap_err().to_string();
+    assert!(error.starts_with("/lib/libipmi.so comes out with the SHA-256 "), "{error}");
+    let error = format!(
+        "{:#}",
+        build(&bin, &with(|change| change.change = |_| anyhow::bail!("laid out otherwise"))).unwrap_err()
+    );
+    assert_eq!(error, "changing /lib/libipmi.so: laid out otherwise");
 }
 
 #[test]
@@ -165,17 +192,21 @@ fn a_scaffold_that_doesnt_fit_between_the_diffs_lines_is_refused() {
 }
 
 #[test]
-fn the_390_patch_is_four_diffs_of_390s_own_files_each_known_before_and_after_by_its_sha256() {
-    assert_eq!(X10_390.patches.len(), 4);
-    for patch in X10_390.patches {
-        for sha in [patch.original, patch.patched] {
+fn the_390_patch_is_five_diffs_and_a_changed_library_each_file_known_before_and_after_by_its_sha256() {
+    assert_eq!(X10_390.patches.len(), 5);
+    let [library] = X10_390.changes else { panic!("{} changes", X10_390.changes.len()) };
+    assert_eq!(library.path, testing::LIBRARY);
+    let shas = X10_390.patches.iter().map(|patch| (patch.path, patch.original, patch.patched));
+    for (path, original, patched) in shas.chain([(library.path, library.original, library.changed)]) {
+        for sha in [original, patched] {
             assert!(
                 sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()),
-                "{}",
-                patch.path
+                "{path}"
             );
         }
-        assert_ne!(patch.original, patch.patched);
+        assert_ne!(original, patched);
+    }
+    for patch in X10_390.patches {
         let diff = patch.parsed().unwrap();
         assert_eq!(format!("/{}", diff.path), patch.path);
     }
@@ -188,6 +219,9 @@ fn the_390_patch_is_four_diffs_of_390s_own_files_each_known_before_and_after_by_
         !page.added().contains("class="),
         "the console's container and jumbotron gone; the Virtual Media dialog's container, which the diff doesn't touch, stays"
     );
+    let progress = diff("/page/main_fw_upgrade.www");
+    assert!(progress.added().contains("else if (percent_complete > 100) {"), "{}", progress.added());
+    assert!(progress.added().contains("stopPoll ();"), "the page stops asking, as it does at 100");
     let display = diff("/novnc/include/display.js").added();
     assert!(display.contains("canvas.style.width = Math.round(this._scale * width) + 'px';"));
     assert!(display.contains("canvas.style.height = Math.round(this._scale * height) + 'px';"));

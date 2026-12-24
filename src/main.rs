@@ -51,14 +51,15 @@ impl Target {
 #[derive(Subcommand)]
 enum Command {
     /// Reads Supermicro's zip, or the image in it, and checks it whole: its layout, every CRC-32, a repack with no change
-    /// the same bytes, and the patch's four diffs applying. Writes nothing unless --extract; sends nothing anywhere.
+    /// the same bytes, and the patch applying, its five diffs and its change of a library. Writes nothing unless
+    /// --extract; sends nothing anywhere.
     Check {
         /// REDFISH_X10_390_20200717_unsigned.zip, or the .bin in it.
         file: PathBuf,
         /// A directory of files saved from the BMC, by the paths it serves them at, to compare with the image's.
         #[arg(long, value_name = "DIR")]
         served: Option<PathBuf>,
-        /// Writes the image's own copies of the four files the patch changes under DIR.
+        /// Writes the image's own copies of the six files the patch changes under DIR.
         #[arg(long, value_name = "DIR")]
         extract: Option<PathBuf>,
     },

@@ -1,13 +1,25 @@
 [package]
 name = "x10-ikvm-fix"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.87"
 license = "MIT"
 repository = "https://github.com/1e0ng/x10-ikvm-fix"
 readme = "README.md"
 publish = false
-description = "Fixes the iKVM/HTML5 console of Supermicro X10 BMCs running ATEN's firmware 3.90: keys sent by their place on the keyboard, so any keyboard layout types right, the picture laid out from the window's left edge at the scale chosen, and the whole of it on a phone. Patches your own copy of Supermicro's image; tries the result in front of the real BMC; flashes it."
+description = "Fixes the iKVM/HTML5 console of Supermicro X10 BMCs running ATEN's firmware 3.90: keys sent by their place on the keyboard, so any keyboard layout types right, the picture laid out from the window's left edge at the scale chosen, and the whole of it on a phone; and its update made to hold the system it runs in memory before it erases it. Patches your own copy of Supermicro's image; tries the result in front of the real BMC; flashes it."
+
+# hold/: the machine code that the patch adds to the BMC's updater, with its source.
+[workspace]
+members = ["hold"]
+
+# How that code is built for the BMC: small, all at once, and with no way back from a panic, of which it has none.
+[profile.hold]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
 
 [dependencies]
 anyhow = "1"
