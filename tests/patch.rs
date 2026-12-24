@@ -8,6 +8,7 @@ use x10_ikvm_fix::diff::{Diff, Hunk, Line};
 use x10_ikvm_fix::image::Image;
 use x10_ikvm_fix::patch::{Change, Firmware, X10_390, build, differing, load, outside_of, patched_files};
 use x10_ikvm_fix::served::{self, Verdict};
+use x10_ikvm_fix::webserver::SERVER;
 use x10_ikvm_fix::{sha256, testing};
 
 fn setup() -> (Vec<u8>, Vec<u8>, Firmware) {
@@ -192,12 +193,17 @@ fn a_scaffold_that_doesnt_fit_between_the_diffs_lines_is_refused() {
 }
 
 #[test]
-fn the_390_patch_is_five_diffs_and_a_changed_library_each_file_known_before_and_after_by_its_sha256() {
+fn the_390_patch_is_five_diffs_a_changed_library_and_our_web_server_each_file_known_before_and_after_by_its_sha256() {
     assert_eq!(X10_390.patches.len(), 5);
-    let [library] = X10_390.changes else { panic!("{} changes", X10_390.changes.len()) };
-    assert_eq!(library.path, testing::LIBRARY);
+    let [library, server] = X10_390.changes else { panic!("{} changes", X10_390.changes.len()) };
+    assert_eq!((library.path, server.path), (testing::LIBRARY, "/usr/local/httpd/sbin/lighttpd"));
+    // Our web server as webserver/ keeps it: after a change there, its new SHA-256 is the one this says.
+    assert_eq!(sha256(SERVER), server.changed);
+    // A 32-bit ELF program for ARM.
+    assert_eq!((&SERVER[..6], &SERVER[16..20]), (&b"\x7fELF\x01\x01"[..], &[2, 0, 40, 0][..]));
     let shas = X10_390.patches.iter().map(|patch| (patch.path, patch.original, patch.patched));
-    for (path, original, patched) in shas.chain([(library.path, library.original, library.changed)]) {
+    let changes = X10_390.changes.iter().map(|change| (change.path, change.original, change.changed));
+    for (path, original, patched) in shas.chain(changes) {
         for sha in [original, patched] {
             assert!(
                 sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()),

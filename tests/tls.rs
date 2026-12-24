@@ -9,14 +9,18 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use x10_ikvm_fix::tls::{self, Address, Trust};
 
-/// A TLS server on 127.0.0.1 with a new self-signed certificate, as a BMC's own is: its address and the certificate's
-/// DER. It answers each connection's first bytes with an HTTP 200, then closes it.
 async fn server() -> (String, Vec<u8>) {
+    server_of(rustls::DEFAULT_VERSIONS).await
+}
+
+/// A TLS server on 127.0.0.1 that speaks `versions`, with a new self-signed certificate, as a BMC's own is: its address
+/// and the certificate's DER. It answers each connection's first bytes with an HTTP 200, then closes it.
+async fn server_of(versions: &[&'static rustls::SupportedProtocolVersion]) -> (String, Vec<u8>) {
     let certified = rcgen::generate_simple_self_signed(vec!["IPMI".to_string()]).unwrap();
     let der = certified.cert.der().to_vec();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der()));
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![CertificateDer::from(der.clone())], key)
@@ -71,6 +75,18 @@ async fn an_http_client_over_a_pinned_certificate_reaches_the_bmc_and_over_anoth
         client.get(format!("{url}/")).send().await.is_err(),
         "no request reaches a BMC whose certificate isn't the pinned one"
     );
+}
+
+#[tokio::test]
+async fn a_bmc_is_reached_whether_it_speaks_tls_1_2_alone_or_1_3_alone() {
+    // 3.90's own web server does the one, webserver/, which this tool puts in its place, the other.
+    for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+        let (url, der) = server_of(&[version]).await;
+        assert_eq!(tls::served(&url, tls::any()).await.unwrap(), der, "{version:?}");
+        let pinned = Trust::pinned(&tls::fingerprint(&der)).unwrap().config().unwrap();
+        let client = x10_ikvm_fix::bmc::client(&pinned, std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(client.get(format!("{url}/")).send().await.unwrap().status(), 200, "{version:?}");
+    }
 }
 
 #[test]

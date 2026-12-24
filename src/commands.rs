@@ -110,9 +110,9 @@ pub fn check(
     }
     match patch::patched_files(&image, firmware) {
         Ok(files) => said.push_str(&format!(
-            "ok each of the patch's {} diffs applies, as does its change of {}, and gives the file the patch gives, by its SHA-256\n",
+            "ok each of the patch's {} diffs applies, and each file changed is the one the patch gives, by its SHA-256, {} too\n",
             files.web.len(),
-            files.root.keys().cloned().collect::<Vec<_>>().join(", ")
+            files.root.keys().cloned().collect::<Vec<_>>().join(" and ")
         )),
         Err(error) => {
             ok = false;

@@ -7,25 +7,27 @@
 //! their SHA-256; every region's CRC-32 and the footer check; the kernel's partitions are the ones testing::PARTITIONS
 //! gives; a repack with no change is the same 33,554,432 bytes; each of the five diffs applies to 3.90's file and gives
 //! the file the patch names, by both SHA-256s, and so does each of version 0.1.0's; 3.90's own library is changed in its
-//! three places and no other; the key table matches 3.90's own Keymap; the iKVM page, as the BMC serves it filled in, 3.90's own or version 0.1.0's, is patched in flight as the
+//! three places and no other, and its lighttpd is replaced by our web server; the key table matches 3.90's own Keymap; the iKVM page, as the BMC serves it filled in, 3.90's own or version 0.1.0's, is patched in flight as the
 //! preview patches it, and holds the dialog that the browser can't record the picture where a browser leaves it out;
 //! the patched image reads back whole, differs only in the two filesystems' partitions and the index's entries for
 //! them, and is the image [`BUILT`] names, byte for byte; and no file of this repository holds a run of the vendor's web
-//! filesystem longer than one line of it.
+//! filesystem, or of a text of its root filesystem, longer than one line of a diff.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use x10_ikvm_fix::cramfs::Cramfs;
 use x10_ikvm_fix::image::{Files, Image};
 use x10_ikvm_fix::kernel::Partition;
 use x10_ikvm_fix::library::{CODE, CODE_AT, FIRST_ERASE_AT};
 use x10_ikvm_fix::live::{Kind, Passed, pass, prepare};
 use x10_ikvm_fix::patch::{GAP, X10_390, build, differing, key_table, load, patched_files};
 use x10_ikvm_fix::sha256;
-use x10_ikvm_fix::testing::{PARTITIONS, as_served};
+use x10_ikvm_fix::testing::{LIBRARY, PARTITIONS, as_served};
+use x10_ikvm_fix::webserver::SERVER;
 
 /// The SHA-256 of the image `build` makes from Supermicro's 3.90 with this patch.
-const BUILT: &str = "9471960d48830cbe8b791d102c18ce4aa4d025101330cc2152b8ccd00cc7c6ac";
+const BUILT: &str = "e085ef7caa5d60267e8d06535292c295508b55f289b77a4bb2cc661157f94c8e";
 
 fn image() -> Vec<u8> {
     let path =
@@ -79,6 +81,10 @@ fn the_real_390_reads_whole_patches_as_the_diffs_say_and_builds_the_image_named(
     for change in X10_390.changes {
         let (own, changed) = (image.root.read(change.path).unwrap(), &patched.root[change.path]);
         assert_eq!((sha256(&own), sha256(changed)), (change.original.to_string(), change.changed.to_string()));
+        if change.path != LIBRARY {
+            assert!(changed == SERVER, "{}: our web server, whole", change.path);
+            continue;
+        }
         // The code's program header is 3.90's second, 84 bytes in: its length in the file and in memory.
         let places = [100..108, FIRST_ERASE_AT..FIRST_ERASE_AT + 4, CODE_AT..CODE_AT + CODE.len()];
         assert_eq!(own.len(), changed.len(), "nothing moves");
@@ -154,6 +160,9 @@ fn tree(root: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Our web server as built for the BMC, in the repository.
+const SERVER_KEPT: &str = "webserver/firmware/lighttpd";
+
 /// How many bytes in a row a run must share with the vendor's files to be found.
 const WINDOW: usize = 40;
 
@@ -190,7 +199,10 @@ fn longest_shared(ours: &[(String, Vec<u8>)], theirs: &[(String, Vec<u8>)]) -> V
     let mut index: HashMap<u64, Vec<(usize, usize)>> = HashMap::new();
     for (file, (_, bytes)) in ours.iter().enumerate() {
         for (start, hash) in windows(bytes) {
-            index.entry(hash).or_default().push((file, start));
+            // A row of one byte, such as the zeros between a program's parts, is no text, and is there thousands of times.
+            if bytes[start..start + WINDOW].iter().any(|&byte| byte != bytes[start]) {
+                index.entry(hash).or_default().push((file, start));
+            }
         }
     }
     let mut longest: Vec<Option<(usize, String, String)>> = vec![None; ours.len()];
@@ -225,14 +237,25 @@ fn longest_shared(ours: &[(String, Vec<u8>)], theirs: &[(String, Vec<u8>)]) -> V
 
 #[test]
 #[ignore = "needs Supermicro's zip, in BMC_FIRMWARE_ZIP"]
-fn no_file_of_the_repository_holds_more_than_a_line_of_the_vendors_web_filesystem() {
+fn no_file_of_the_repository_holds_more_than_a_line_of_the_vendors_filesystems() {
     let bytes = image();
     let image = Image::parse(&bytes).unwrap();
-    let theirs: Vec<(String, Vec<u8>)> =
-        image.web.files().iter().map(|node| (node.path.clone(), image.web.read(&node.path).unwrap())).collect();
+    let all = |fs: &Cramfs| -> Vec<(String, Vec<u8>)> {
+        fs.files().iter().map(|node| (node.path.clone(), fs.read(&node.path).unwrap())).collect()
+    };
+    // Of the root filesystem the texts, its scripts and settings: its programs share code and words with ours, such as those
+    // of the open sources that both are built from.
+    let mut root_texts = all(&image.root);
+    root_texts.retain(|(_, bytes)| !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok());
+    let theirs = [root_texts, all(&image.web)].concat();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // But for the licences of others, which come with their work, and our web server as built, whose sources are here.
+    let kept = |path: &PathBuf| {
+        !path.ends_with(SERVER_KEPT) && !path.file_name().unwrap().to_string_lossy().starts_with("LICENSE")
+    };
     let ours: Vec<(String, Vec<u8>)> = tree(root)
         .into_iter()
+        .filter(kept)
         .map(|path| (path.strip_prefix(root).unwrap().display().to_string(), std::fs::read(&path).unwrap()))
         .collect();
     let longest_line = X10_390
@@ -243,7 +266,7 @@ fn no_file_of_the_repository_holds_more_than_a_line_of_the_vendors_web_filesyste
         .unwrap();
     let mut worst = (0, String::new());
     let total: usize = theirs.iter().map(|(_, bytes)| bytes.len()).sum();
-    println!("{} files of ours against the vendor's {} web files, {total} bytes:", ours.len(), theirs.len());
+    println!("{} files of ours against the vendor's {}, {total} bytes:", ours.len(), theirs.len());
     for ((path, _), shared) in ours.iter().zip(longest_shared(&ours, &theirs)) {
         if let Some((length, from, run)) = shared {
             println!("  {path}: {length} bytes in a row of the vendor's {from}: {run:?}");

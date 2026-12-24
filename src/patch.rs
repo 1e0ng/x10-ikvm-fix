@@ -6,8 +6,8 @@
 //! them proven unchanged.
 //!
 //! The vendor's files are never in this repository: the diffs carry our lines, and around them only the lines of
-//! context that say where they go. The one file of the root filesystem that changes, a library, changes in three places
-//! (library.rs).
+//! context that say where they go. Of the root filesystem two files change: a library in three places (library.rs), and
+//! the web server, replaced whole by our own (webserver.rs).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -17,7 +17,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use crate::cramfs::Cramfs;
 use crate::diff::Diff;
 use crate::image::{self, Files, Footer, Image, ROOTFS, WEBFS};
-use crate::{keys, library, said, sha256};
+use crate::{keys, library, said, sha256, webserver};
 
 /// A file of the web filesystem the patch changes.
 #[derive(Debug, Clone, Copy)]
@@ -87,7 +87,7 @@ impl Patch {
     }
 }
 
-/// A file of the root filesystem changed: made from the firmware's own.
+/// A file of the root filesystem changed, made from the firmware's own, or replaced.
 #[derive(Debug, Clone, Copy)]
 pub struct Change {
     /// Its path in the root filesystem, the BMC's /.
@@ -191,13 +191,22 @@ pub const X10_390: Firmware = Firmware {
             what: "the update's progress page saying so when nothing was written, which 3.90's calls 100 %",
         },
     ],
-    changes: &[Change {
-        path: "/lib/libipmi.so",
-        original: "d569f6846d9668178a3ebdc9fd5ba09c740cc9dd119b210a134f15673653cee8",
-        changed: "8853ea56013f8c7af619bc851fa8cf6088bbec641c9c56cb3c60e90e994f002a",
-        change: library::held,
-        what: "every update holding the running system in memory before it erases the flash the system runs from, or erasing nothing: process_image, hold/",
-    }],
+    changes: &[
+        Change {
+            path: "/lib/libipmi.so",
+            original: "d569f6846d9668178a3ebdc9fd5ba09c740cc9dd119b210a134f15673653cee8",
+            changed: "8853ea56013f8c7af619bc851fa8cf6088bbec641c9c56cb3c60e90e994f002a",
+            change: library::held,
+            what: "every update holding the running system in memory before it erases the flash the system runs from, or erasing nothing: process_image, hold/",
+        },
+        Change {
+            path: "/usr/local/httpd/sbin/lighttpd",
+            original: "3afcb715100717ffad37f8baead374a5f0c3249194aca5ea18144dbd0da94615",
+            changed: "886dde41b3f155ef29452c3350bdc24ded484027163b5a7e96e7e5a47f002db1",
+            change: webserver::ours,
+            what: "our own web server in place of lighttpd 1.4.32: TLS 1.3 alone, and an uploaded firmware handed on as it comes, not kept whole in the BMC's memory first, webserver/",
+        },
+    ],
 };
 
 /// What a file given was, and the image in it.

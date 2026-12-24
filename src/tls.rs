@@ -9,7 +9,8 @@
 //! [`any`] takes any certificate, and is used only where nothing secret is sent: to read the certificate a BMC serves,
 //! so that it can be pinned (`x10-ikvm-fix cert`), and to ask whether a BMC answers at all while it restarts.
 //!
-//! TLS 1.2 is kept on: 3.90's BMC speaks nothing newer.
+//! TLS 1.2 is kept on beside 1.3: 3.90's own web server speaks nothing newer, and the one this tool puts in its place
+//! nothing older.
 
 use std::sync::Arc;
 use std::time::Duration;

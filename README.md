@@ -15,6 +15,9 @@ A fix for the HTML5 iKVM console of Supermicro X10 boards whose BMC runs ATEN's 
 - **An update no longer crashes the BMC.** 3.90's own update erases the system that the BMC is running from, and can
   kill it half-way. Once a BMC runs this firmware, its update first locks that whole system in memory, or refuses and
   erases nothing. That goes for every update, one from the BMC's own web page too.
+- **A web server of today.** 3.90 serves its pages with lighttpd of 2012, which speaks TLS 1.2 and nothing newer. This
+  firmware has [a small one of our own](webserver) in its place, which speaks TLS 1.3 alone. A browser or a tool with
+  nothing newer than TLS 1.2 can't connect to it. If you need one, [stay with version 0.3.0](#use).
 
 The tool patches your own copy of Supermicro's firmware. It can show you the patched console in front of your real BMC
 before anything is flashed, and then flash it the way the BMC's own Firmware Update page does. It is written in Rust.
@@ -54,6 +57,9 @@ phone's window is about 400 pixels wide, so it held only a part of the server's 
 
 **The dialog.** The console can record video only in Chrome. In any other browser, it opened a dialog saying so each
 time it loaded.
+
+**The web server.** lighttpd 1.4.32 speaks no TLS 1.3. It also keeps the whole of an uploaded firmware in the BMC's
+memory before it hands it on: 32 MB of the 79 MB that the BMC's Linux has.
 
 **The update.** It could kill the BMC half-way. This one needs a section of its own.
 
@@ -106,7 +112,8 @@ on a desktop.
 To go back to typing by character in a browser, run `localStorage.setItem('kbd_positional', 'off')` in its console
 and reload the page.
 
-And one file of its root filesystem, `/lib/libipmi.so`, in three places:
+And two files of its root filesystem. The library that every update goes through, `/lib/libipmi.so`, changes in three
+places:
 
 - The call that begins the first erase goes to new code instead.
 - That code, 1,232 bytes, is in what was empty space after the library's own code.
@@ -115,12 +122,17 @@ And one file of its root filesystem, `/lib/libipmi.so`, in three places:
 The new code is written in Rust, with its tests, in [hold/](hold). What it builds is kept as `hold/code.arm`, and a test
 builds it again and compares the two, byte for byte.
 
+The web server, `/usr/local/httpd/sbin/lighttpd`, is replaced whole by our own, which keeps the name. It is written in
+Rust, in [webserver/](webserver). It reads the BMC's own configuration and runs the BMC's own programs, so its pages,
+its Redfish and its console stay as they were. [Its README](webserver/README.md) lists every difference from lighttpd.
+
 **None of Supermicro's or ATEN's files are in this repository.** The diffs hold our own lines, plus a line of the
 vendor's text around each change to say where it goes. Even the dialog is left out: the diff adds the `<template>`'s two
-lines around it. The tool takes the six files from the image you downloaded. It changes a file only if its SHA-256 is
-3.90's, and accepts the result only if its SHA-256 is the one the change was made to give. The test
-`tests/real_image.rs` checks every file in this repository against the vendor's whole web filesystem. No run of text
-with words in it is longer than the longest single line a diff carries, which is 80 bytes.
+lines around it. The tool takes the files it changes from the image you downloaded. It changes a file only if its
+SHA-256 is 3.90's, and accepts the result only if its SHA-256 is the one the change was made to give. The test
+`tests/real_image.rs` checks every file in this repository, but for licences and our web server as built, against the
+vendor's whole web filesystem and the scripts and settings of its root filesystem. No run of text with words in it is
+longer than the longest single line a diff carries, which is 80 bytes.
 
 [patches/0.1.0/](patches/0.1.0) keeps the diffs as version 0.1.0 of this tool had them, where they have changed since.
 `preview` uses them to recognise that version's files on a BMC flashed with its image, and the tests use them to check
@@ -138,6 +150,12 @@ ASPEED AST2400 BMC. Make sure their page for your board lists this exact file.
 cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
 ```
 
+Version 0.3.0 has all the fixes but keeps lighttpd, for browsers and tools with nothing newer than TLS 1.2:
+
+```
+cargo install --git https://github.com/1e0ng/x10-ikvm-fix --tag v0.3.0 --locked
+```
+
 1. **Check** the zip. This reads it whole, checks every CRC-32, proves that repacking it with no change gives the same
    bytes, and checks that the patch applies. It sends nothing anywhere.
 
@@ -148,16 +166,19 @@ cargo install --git https://github.com/1e0ng/x10-ikvm-fix --locked
 2. **Build** the patched image. The command writes `REDFISH_X10_390_20200717_ikvm-fix.bin` and a report that lists
    every byte range that differs from Supermicro's image, all of them inside the two filesystems' partitions and their
    index entries. The image's SHA-256 should be
-   `9471960d48830cbe8b791d102c18ce4aa4d025101330cc2152b8ccd00cc7c6ac`.
+   `e085ef7caa5d60267e8d06535292c295508b55f289b77a4bb2cc661157f94c8e`.
 
    ```
    x10-ikvm-fix build REDFISH_X10_390_20200717_unsigned.zip --out out
    ```
 
-   If your BMC runs an earlier version's image (SHA-256
-   `ef929299df14369ddfa72100ca52c2f9a6d1b05b39d6c785e4e66894b6a2b5ae` is version 0.1.0's, and
-   `1329747cfa984f6501ef65dd3fdbdeac60ef7ab7148abcea78007fec5cad3379` that of 0.2.0 to 0.2.2), build and flash this
-   one the same way.
+   If your BMC runs an earlier version's image, build and flash this one the same way. Their SHA-256s:
+
+   | Version | Image |
+   |---|---|
+   | 0.1.0 | `ef929299df14369ddfa72100ca52c2f9a6d1b05b39d6c785e4e66894b6a2b5ae` |
+   | 0.2.0 to 0.2.2 | `1329747cfa984f6501ef65dd3fdbdeac60ef7ab7148abcea78007fec5cad3379` |
+   | 0.3.0 | `9471960d48830cbe8b791d102c18ce4aa4d025101330cc2152b8ccd00cc7c6ac` |
 
 3. **Trust the BMC's certificate.** The tool sends your password only to a BMC it trusts. That means either a
    certificate your system trusts for the name you use, or one you pin by its SHA-256. BMCs ship with a self-signed
@@ -273,7 +294,8 @@ failed update had erased filled in again. Each run flashed a fresh copy. "Whole"
 BMC came back, and every check of the tool passed.
 
 In the first runs, memory was short only before the update, while the screen was captured, as it was that night. The
-emulator has no video to capture, so the kernel was made to keep some memory free in place of what the real console took:
+emulator has no video to capture, so the kernel was made to keep some memory free in place of what the real console
+took:
 
 | Version | Captures | Memory kept free meanwhile | Result |
 |---|---|---|---|
@@ -322,8 +344,21 @@ byte for byte, through its boot loader. In the afternoon its own mended update r
 private tool with the steps that this tool takes. The BMC was restarted first, the upload took 60 s, and the new
 firmware was written whole in 385 s. The BMC answered again 68 s after it went away, with its settings, its login and
 its certificate kept. The console showed the server's screen, and the server kept running throughout. That is one update
-on one board, and what it wrote was a later private build: this version's own image hasn't been flashed onto a real
-board yet.
+on one board, and what it wrote was the private build that version 0.4.0 comes from. Version 0.3.0's own image hasn't
+been flashed onto a real board.
+
+**Version 0.4.0** puts our own web server in lighttpd's place. [Its README](webserver/README.md#what-was-tested-and-how)
+says how the two were compared in an emulator, by 940 requests.
+
+- **On the real board.** The update of 24 Dec 2026 just described wrote it there, in the private build. That build's web
+  server is this version's code, and nothing else in its root filesystem differs. Its pages differ in comments, in one
+  name, and in how the recording dialog is left out. Since that afternoon the BMC serves its pages, its Redfish and its
+  remote console with it, over TLS 1.3, and refuses TLS 1.2.
+- **In the emulator**, on the same day, this version's own image was flashed with this tool onto a copy of that BMC's
+  chip: first over 3.90's own update and web server, then once more over this version's. Version 0.3.0's tool also put
+  version 0.3.0's image back over this version's. Each time the chip then held the image's kernel and both its
+  filesystems byte for byte. On a busy Mac the three flashes took 588 s, 505 s and 481 s.
+- **Not tried yet:** this version's own image on a real board.
 
 The code is formatted with rustfmt, as `rustfmt.toml` sets it: run `cargo fmt --all` before a commit, and
 `cargo fmt --all --check` to check. `.git-blame-ignore-revs` lists the commit that only formatted it, for
@@ -369,8 +404,8 @@ root filesystem is a cramfs at `0x400000`, and the web filesystem one at `0x1700
 follows that one and holds the firmware's version and four hex digits of each filesystem's CRC-32 and length.
 
 The tool rebuilds each cramfs in the same order. Every unchanged file's compressed blocks are copied byte for byte, so
-repacking with no change gives the same 33,554,432 bytes. Only the six patched files are compressed anew. The tool then
-rewrites each cramfs's size and CRC-32, moves the footer after the web filesystem, and updates the index's entries.
+repacking with no change gives the same 33,554,432 bytes. Only the seven files that change are compressed anew. The tool
+then rewrites each cramfs's size and CRC-32, moves the footer after the web filesystem, and updates the index's entries.
 Finally it reads the new image back, checks it whole, and compares it with the original byte range by byte range.
 
 The key table is checked against the keymap in the image's own `ast2100.js`: each of its 106 keys must come out as its
@@ -378,10 +413,11 @@ own USB HID usage. The preview patches the iKVM page as the BMC serves it, with 
 so only where the page is 3.90's template with its tags filled in, or that template as an earlier version of this tool
 patched it. In that case it undoes the earlier version's diff first.
 
-To port the patch to another firmware, `x10-ikvm-fix check FILE --extract DIR` writes that image's six originals. Make
+To port the patch to another firmware, `x10-ikvm-fix check FILE --extract DIR` writes that image's seven originals. Make
 the diffs against them with `diff -U1`, then give the new SHA-256s in `src/patch.rs`. The library takes more: the
 addresses in `src/library.rs` and `hold/link.ld`, and the few instructions in `hold/examples/bmc-hold.rs` that work with
-3.90's own `process_image`, were read off its machine code.
+3.90's own `process_image`, were read off its machine code. The web server stops at any line of lighttpd's configuration
+that it doesn't know, so try it on the other firmware's first.
 
 ## Risks, and the way back
 
@@ -390,6 +426,9 @@ Flashing a BMC can leave it unusable. You flash at your own risk.
 - The update erases the system the BMC is running from. On 23 Dec 2026 that crashed the BMC part-way; the server itself
   kept running. The restart before the update, and then the mended update, remove the cause of that crash. A power cut
   in the middle would still leave the BMC the same way. The way back for such a BMC is step 3 below.
+- After the flash, only a browser or a tool that speaks TLS 1.3 reaches the BMC's web interface. IPMI itself, on port
+  623, isn't touched, so `ipmitool` works as before. If you find that you need TLS 1.2, flash version 0.3.0's image with
+  version 0.3.0 of this tool.
 - Supermicro's guide warns that once the BMC enters update mode, the server will reboot even if you cancel the update.
   The X10DRG-Q here kept running through all three of its flashes, but another board may not. Flash when the server may
   restart.
@@ -406,9 +445,9 @@ Flashing a BMC can leave it unusable. You flash at your own risk.
    same way: `x10-ikvm-fix flash --image REDFISH_X10_390_20200717_unsigned.bin --bmc ... --user ... --write`.
 3. If the web interface doesn't come back, the update was cut short. Step 1 is needed first: pull the power cords, as a
    restart of the server doesn't restart the BMC. At its start the BMC's boot loader then finds no whole firmware, and
-   waits for one at the BMC's KCS interface, which the server itself reaches. Supermicro's AwUpdate (Windows) or AlUpdate
-   (Linux) from the same zip, run on the server, gives it one: `AwUpdate.exe -f REDFISH_X10_390_20200717_unsigned.bin -i
-   kcs -r y`. The boot loader writes it and restarts the BMC.
+   waits for one at the BMC's KCS interface, which the server itself reaches. Supermicro's AwUpdate (Windows) or
+   AlUpdate (Linux) from the same zip, run on the server, gives it one: `AwUpdate.exe -f
+   REDFISH_X10_390_20200717_unsigned.bin -i kcs -r y`. The boot loader writes it and restarts the BMC.
 
    **This worked on the real board on 24 Dec 2026**, on the BMC that had failed the day before. I read the way off the
    code of the boot loader and of AlUpdate, tried it in an emulator, and then did it with a program of my own that sends
@@ -420,6 +459,9 @@ Flashing a BMC can leave it unusable. You flash at your own risk.
    Install the server's pending updates first, so that it doesn't restart in the middle, as mine did. The boot loader
    then keeps what it has got and goes on counting from there, so a tool that begins again at the start fails. Pull the
    power cords again before you begin again.
+
+   If `ipmitool` still reaches the BMC on port 623, the BMC does run, and only its web server doesn't. The same command
+   should then do without any cord pulled, as Supermicro's usual way to update a running BMC. I haven't needed this.
 4. As a last resort, write 3.90's image back with an SPI programmer on the BMC's flash chip. On the X10DRG-Q that chip
    is a Macronix MX25L25635E.
 
@@ -429,5 +471,8 @@ MIT; see [LICENSE](LICENSE). The software is provided "as is", without warranty 
 what it builds, at your own risk.
 
 The three scripts the diffs change are noVNC files, under MPL 2.0, as the BMC's firmware ships them. The patched copies
-are made on your own machine from your own download. This project is not affiliated with or endorsed by Supermicro or
-ATEN. Supermicro is a trademark of Super Micro Computer, Inc.
+are made on your own machine from your own download. The web server as built for the BMC holds other people's open
+source, such as rustls, ring and musl; their licences are in [webserver/firmware/](webserver/firmware).
+
+This project is not affiliated with or endorsed by Supermicro or ATEN. Supermicro is a trademark of Super Micro
+Computer, Inc.

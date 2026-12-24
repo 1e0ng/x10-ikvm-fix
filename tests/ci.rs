@@ -1,5 +1,5 @@
 //! CI (.github/workflows/ci.yml) checks every push and pull request: the formatting, clippy with warnings denied, and
-//! the tests, of both packages, with Cargo.lock as committed; on a runner that comes with Google Chrome, which
+//! the tests, of every package, with Cargo.lock as committed; on a runner that comes with Google Chrome, which
 //! tests/phone.rs needs, and with the Rust and the target that hold/'s machine code is built with, which its tests need.
 
 /// What hold/examples/bmc-hold.rs, which builds hold/'s machine code, gives its constant `name`.

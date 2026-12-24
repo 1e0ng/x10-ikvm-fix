@@ -370,9 +370,10 @@ impl Bmc {
             .send()
             .await
             .context("asking the BMC's /cgi/op.cgi")?;
-        // The page doesn't read this answer, and it says nothing: the program refuses a GET and prints nothing, which the
-        // web server, lighttpd 1.4.32, answers with a 200, or with a 500 if the program is gone before the server sees
-        // its output end (mod_cgi's cgi_connection_close): once in 16 restarts of 3.90 in an emulator.
+        // The page doesn't read this answer, and it says nothing: the program refuses a GET and prints nothing, which our
+        // web server (webserver/) answers with a 200, and 3.90's own, lighttpd 1.4.32, with a 200 or, if the program is
+        // gone before the server sees its output end (mod_cgi's cgi_connection_close), with a 500: once in 16 restarts of
+        // 3.90 in an emulator.
         let status = answer.status();
         if !status.is_success() && !status.is_server_error() {
             bail!("the BMC answered /cgi/op.cgi with HTTP {status}: not restarted");

@@ -1,5 +1,9 @@
 # hold/, the machine code for the BMC: ARMv5, laid out by its own link.ld, with nothing linked in, by the lld that Rust
 # ships with (once: `rustup toolchain install 1.99.1 --profile minimal --target armv5te-unknown-linux-musleabi`).
+#
+# webserver/, the web server for the same BMC, is for the same target but an ordinary program: it needs the C library and
+# the unwind tables that hold/ does without, so its build puts flags of its own in place of these
+# (webserver/examples/bmc-web-stage.rs).
 [target.armv5te-unknown-linux-musleabi]
 linker = "rust-lld"
 rustflags = ["-Clink-self-contained=no", "-Crelocation-model=pic", "-Cforce-unwind-tables=no"]

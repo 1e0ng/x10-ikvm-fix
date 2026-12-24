@@ -29,7 +29,7 @@ fn check_says_what_the_image_holds_and_compares_what_the_bmc_serves() {
         "  0x0100000-0x0400000 nvram: zeros",
         "the footer at 0x",
         "ok a repack with no change is the same 33554432 bytes",
-        "ok each of the patch's 2 diffs applies, as does its change of /lib/libipmi.so, and gives the file the patch gives, by its SHA-256",
+        "ok each of the patch's 2 diffs applies, and each file changed is the one the patch gives, by its SHA-256, /lib/libipmi.so too",
         "ok each of the table's 106 keys comes out through the BMC's Keymap as its own USB HID usage",
         "  /js/empty.js 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "ok novnc/include/keyboard.js is the image's /novnc/include/keyboard.js, byte for byte",

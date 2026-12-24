@@ -20,13 +20,16 @@
 //! README, "Why an update could kill the BMC"). **The patched update first holds the whole running system in memory**, or
 //! else refuses, and erases nothing; whoever starts it.
 //!
+//! And with a web server of our own in place of lighttpd 1.4.32, of 2012, which speaks TLS 1.3 alone.
+//!
 //! The parts: [`zip`], Supermicro's zip read; [`image`], the 32 MiB SPI image, its index of images, each with its
 //! CRC-32, and ATEN's footer; [`kernel`], the kernel's own table of the flash's partitions, which bounds the two
 //! filesystems; [`cramfs`], a filesystem read and written again, unchanged files' compressed blocks kept as they are, so a
 //! repack with no change is the same bytes; [`diff`], the unified diffs in patches/, applied strictly; [`library`], the
 //! library every update goes through, changed to call the code that holds the system, whose source is the package in
-//! hold/; [`keys`], the key table checked against the BMC's own keymap; [`served`], what the BMC serves compared with the
-//! image's files; [`patch`], the 3.90 image checked, patched and compared with the original, byte range by byte range;
+//! hold/; [`webserver`], our web server, whose source is the package in webserver/; [`keys`], the key table checked
+//! against the BMC's own keymap; [`served`], what the BMC serves compared with the image's files; [`patch`], the 3.90
+//! image checked, patched and compared with the original, byte range by byte range;
 //! [`commands`], `check` and `build`; [`live`] and [`preview`], the patch applied to what a running BMC serves, by a
 //! proxy in front of it, to try the console before any flash; [`tls`] and [`bmc`], the BMC's web interface signed in to
 //! over TLS you choose to trust; and [`flash`], the image put on the BMC as its own Firmware Update page does it.
@@ -48,6 +51,7 @@ pub mod served;
 pub mod testing;
 pub mod time;
 pub mod tls;
+pub mod webserver;
 pub mod zip;
 
 use sha2::{Digest, Sha256};
