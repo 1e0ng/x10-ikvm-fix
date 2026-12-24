@@ -17,10 +17,11 @@ The tool patches your own copy of Supermicro's firmware. It can show you the pat
 before anything is flashed, and then flash it the way the BMC's own Firmware Update page does. It is written in Rust.
 
 > **Don't flash with a version before 0.2.2.** Versions 0.1.0 and 0.2.0 can crash the BMC in the middle of its own
-> update. On 23 Dec 2026 a build with the same fault did, and that BMC no longer starts. Version 0.2.1 only made this
-> less likely. The cause is a BMC that is short of memory, as it can be once its remote console has been used. So
-> version 0.2.2 restarts the BMC before the update. That works in an emulator, but it hasn't flashed a real BMC yet. The
-> preview needs no flash and carries none of this risk. See [What was tested](#what-was-tested-and-how).
+> update. On 23 Dec 2026 a build with the same fault did, and that BMC was dead until its boot loader was given a whole
+> firmware the next day ([the way back](#risks-and-the-way-back)). Version 0.2.1 only made this less likely. The cause
+> is a BMC that is short of memory, as it can be once its remote console has been used. So version 0.2.2 restarts the
+> BMC before the update. That works in an emulator, but it hasn't flashed a real BMC yet. The preview needs no flash and
+> carries none of this risk. See [What was tested](#what-was-tested-and-how).
 
 **Supported firmware: exactly one file.** It is Supermicro's `REDFISH_X10_390_20200717_unsigned.zip`, 27,243,801
 bytes, with this SHA-256:
@@ -197,7 +198,8 @@ earlier build of version 0.2.0's console, on the BMC that version 0.1.0 was test
 
 - **The preview worked.** Through the preview proxy, the console was opened on a phone and looked right. It still showed
   the dialog. The build without the dialog wasn't looked at on a phone before the flash.
-- **The flash failed, and that BMC no longer starts.** What happened was read afterwards from its memory and its flash
+- **The flash failed, and that BMC didn't start again** until its boot loader was given a whole firmware the next day
+  ([the way back](#risks-and-the-way-back), step 3). What happened was read before that from its memory and its flash
   chip, from the host, and then made to happen again in an emulator:
   - The BMC had run short of memory, because its remote console had been used. In the hour and a half before the update,
     the server's screen had been captured 50 times through the BMC's web interface. Each capture takes memory twice: the
@@ -306,7 +308,8 @@ Flashing a BMC can leave it unusable. You flash at your own risk.
   0.2.2 removes the cause of that crash, but a power cut in the middle would leave the BMC the same way. The server
   itself kept running. The way back for such a BMC is step 3 below.
 - Supermicro's guide warns that once the BMC enters update mode, the server will reboot even if you cancel the update.
-  Flash when the server may restart.
+  The X10DRG-Q here kept running through both of its flashes, but another board may not. Flash when the server may
+  restart.
 - In update mode the BMC stops its iKVM and other services. If the upload is refused, nothing is written, but only a
   BMC restart (Maintenance > Unit Reset) brings those services back.
 - The image is unsigned, as Supermicro's own 3.90 is. An X10DRG-Q took it. A BMC that insists on a signed image refuses
@@ -324,9 +327,16 @@ Flashing a BMC can leave it unusable. You flash at your own risk.
    (Linux) from the same zip, run on the server, gives it one: `AwUpdate.exe -f REDFISH_X10_390_20200717_unsigned.bin -i
    kcs -r y`. The boot loader writes it and restarts the BMC.
 
-   I read this off the code of the boot loader and of AlUpdate, and tried it in an emulator, with a program of my own
-   sending what AlUpdate sends: started from the chip of the BMC that failed on 23 Dec 2026, the boot loader wrote the
-   whole firmware and the BMC started. No real board has done it yet.
+   **This worked on the real board on 24 Dec 2026**, on the BMC that had failed the day before. I read the way off the
+   code of the boot loader and of AlUpdate, tried it in an emulator, and then did it with a program of my own that sends
+   what AlUpdate sends, from Windows Server 2025 through Windows' own IPMI driver. AwUpdate and AlUpdate themselves I
+   haven't tried. Sending the 24 MB that get written took 37 minutes, writing them 10. The BMC came back with its
+   settings, its login and its certificate as they were. The server itself started without its BMC in about 3 minutes;
+   it didn't stall.
+
+   Install the server's pending updates first, so that it doesn't restart in the middle, as mine did. The boot loader
+   then keeps what it has got and goes on counting from there, so a tool that begins again at the start fails. Pull the
+   power cords again before you begin again.
 4. As a last resort, write 3.90's image back with an SPI programmer on the BMC's flash chip. On the X10DRG-Q that chip
    is a Macronix MX25L25635E.
 
